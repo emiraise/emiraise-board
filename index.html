@@ -431,6 +431,11 @@ function addDays(dstr, n) {
 const STORE_COLORS = ['#2f6f5f', '#5a67a5', '#b0743a', '#8a5aa5', '#3a7fb0'];
 // 店舗の並び順（予約タブ・体験タブなどで共通）
 const STORE_ORDER_ALL = ['金沢本店', '金沢駅西店', '富山東店', '福井高柳店', '天王寺店'];
+// ホットペッパーに掲載している店舗（2026-11-30 大地さん確認）。金沢本店は掲載していない。
+// かんざし連携＝ホットペッパーとSTORESをつなぐ契約。入っていれば予約メニューに
+// 「(かんざしから自動生成)」が残り、経路が手入力なしで確定する。
+// 掲載しているのに連携が無い店舗は、ホットペッパー経由を自動で見分けられない
+const HPB_LISTED = ['金沢駅西店', '富山東店', '福井高柳店', '天王寺店'];
 const STORE_COLOR_MAP = { '金沢本店': '#b04a4a', '金沢駅西店': '#2f6f5f', '富山東店': '#5a67a5', '福井高柳店': '#b0743a', '天王寺店': '#8a5aa5' };
 function storeColor(tag) {
   if (STORE_COLOR_MAP[tag]) return STORE_COLOR_MAP[tag];
@@ -4013,10 +4018,20 @@ async function renderTrial() {
       + (cx ? '<a style="pointer-events:none;background:#8a2b22;color:#fff">❌ キャンセル ' + cx + '件</a>' : '')
       + '</div>';
     o += '<div class="chips" style="margin-top:2px">';
+    // 「掲載あり・連携なし」と「掲載なし」を分けて出す。前者は手当てが必要で、
+    // 後者は正常。ひとまとめに「連携なし」と書くと、どちらか分からなくなる
     stores.forEach(function(st) {
       const n = byStore[st] || 0;
-      o += '<a style="pointer-events:none' + (n ? ';border-left:4px solid ' + storeColor(st) : ';opacity:.45') + '">'
-        + esc(st) + ' ' + (n ? n + '件' : '連携なし') + '</a>';
+      const listed = HPB_LISTED.indexOf(st) >= 0;
+      const label = n ? n + '件' : (listed ? '⚠️ 掲載あり・連携なし' : '掲載なし');
+      const style = n ? ';border-left:4px solid ' + storeColor(st)
+                      : (listed ? ';border-left:4px solid #a50000' : ';opacity:.45');
+      o += '<a style="pointer-events:none' + style + '" title="'
+        + esc(n ? 'かんざし連携から入った予約 ' + n + '件'
+                : listed ? 'ホットペッパーに掲載しているのに、かんざし連携から入った予約が1件もありません。'
+                         + '連携を入れれば、この店舗のホットペッパー経由も自動で確定します'
+                         : 'ホットペッパーに掲載していない店舗です') + '">'
+        + esc(st) + ' ' + label + '</a>';
     });
     o += '</div>';
     const ms = Object.keys(byMonth).sort();
@@ -4036,8 +4051,10 @@ async function renderTrial() {
     }
     o += '<div style="color:var(--sub);font-size:11px;margin-top:6px">'
       + '予約メニューに「(かんざしから自動生成)」と記録が残るため、経路は推定ではなく確定です。'
-      + '「連携なし」の店舗はかんざし経由の予約が1件もありません（ホットペッパーを見て'
-      + 'エミライズの予約ページから入った方は、ここには出ずカウンセリング回答で判定します）</div>';
+      + '<b>⚠️ 掲載あり・連携なし</b>の店舗は、ホットペッパーに出しているのに'
+      + 'かんざし連携（ホットペッパーとSTORESをつなぐ契約）から入った予約が1件もありません。'
+      + 'その店舗のホットペッパー経由は自動で見分けられず、カウンセリング回答か'
+      + '予約時アンケートの回答が頼りになります</div>';
     return o + '</div>';
   }
   // 経路別の内訳（今月／全期間）。クリックでその経路だけに絞り込む
