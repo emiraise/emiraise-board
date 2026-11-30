@@ -3635,6 +3635,17 @@ function sourceFromProfile(c) {
   }
   return '';
 }
+// 予約時アンケート（STORESの予約フォーム）の回答から経路を拾う。
+// ご本人が予約した瞬間に答えたものなので、店舗もポータルも問わず効く確定データ。
+// 設問はSTORES管理画面でコースごとに付ける（今は富山東店の一部だけ＝付ければ全店で効く）
+function sourceFromBookingQA(r) {
+  const qs = qaItems(r && r.questionnaires);
+  for (let i = 0; i < qs.length; i++) {
+    const q = String(qs[i].q || '');
+    if (/知|きっかけ|経路|どこで|媒体/.test(q) && qs[i].a) return String(qs[i].a);
+  }
+  return '';
+}
 // 経路を決める。manual（手入力）が常に最優先。戻り値の auto=推定かどうか
 function leadSourceOf(r, cust, manual, isPortalRow, byName, pKey) {
   const key = (r.merchant_id || '') + '|' + r.customer_id;
@@ -3644,6 +3655,9 @@ function leadSourceOf(r, cust, manual, isPortalRow, byName, pKey) {
   // 残る確かな記録なので、シートの記入より優先して「ホットペッパー」で確定させる
   // （どこで知ったかの申告ではなく、どの窓口から予約が入ったかの事実）
   if (isPortalRow) return { src: 'ホットペッパー', auto: false, from: 'portal' };
+  // 予約時アンケートの回答は、シートの記入より新しく確かなので先に見る
+  const bq = sourceFromBookingQA(r);
+  if (bq) { const sv = normSource(bq); if (sv) return { src: sv, auto: false, from: 'bookq' }; }
   if (byName) {
     const keys = [pKey(r), nameKey(r.customer_name)];
     for (let i = 0; i < keys.length; i++) {
@@ -3669,6 +3683,7 @@ function leadBadge(v) {
   const why = v.auto ? 'STORESのデータからの推定（プルダウンで確定できます）'
     : v.from === 'form' ? 'カウンセリングシートのご本人の回答'
     : v.from === 'sheet' ? '新規継続率測定シートの記入'
+    : v.from === 'bookq' ? '予約時アンケートでご本人が答えたもの（STORESの予約フォーム）'
     : v.from === 'portal' ? 'ホットペッパー経由（かんざし連携）の予約。予約メニューに記録が残っています'
     : v.from === 'alias' ? 'シート側の氏名が1文字違いのため、同一のお客様として照合したもの'
     : 'スタッフがこの画面で指定した経路';
@@ -3685,7 +3700,10 @@ async function renderTrial() {
   const today = jstToday();
   const from = addDays(today, -120);
   const to = addDays(today, 92);
-  const { data, error } = await sb.from('crm_reservations').select(RESV_COLS)
+  // questionnaires は体験タブだけ足す。予約時アンケート「エミライズを何で知りましたか？」が
+  // 入っていれば、それがご本人の申告＝経路の確定データになる（2026-11-30）。
+  // 他の画面は速さのために外したままにする
+  const { data, error } = await sb.from('crm_reservations').select(RESV_COLS + ',questionnaires')
     .gte('booking_start', from + 'T00:00:00+09:00').lt('booking_start', to + 'T00:00:00+09:00')
     .in('status', ['accepted', 'canceled_by_host', 'canceled_by_customer'])
     .or('menu.ilike.%初回%,menu.ilike.%体験%,menu.ilike.%キャンペーン%,menu.ilike.%かんざし%,customer_name.ilike.%新規%,customer_name.ilike.%体験%')
@@ -3710,17 +3728,20 @@ async function renderTrial() {
           .in('customer_id', needIds.slice(0, 900))
       : Promise.resolve({ data: [], error: null }),
     sb.from('crm_lead_sources').select('merchant_id,customer_id,source').limit(2000),
-    fetchTable('crm_lead_source_names', 'name_key,store,source,origin', ['name_key', 'store']),
+    fetchTable('crm_lead_source_names', 'name_key,store,source,origin,updated_at', ['name_key', 'store']),
     fetchTable('v_trial_outcomes', 'name_key,trial_date,next_date,after_count,had_visit,had_cancel,'
                + 'contract_date,contract_name,sheet_won,sheet_lost,sheet_course,won,'
                + 'manual_outcome,manual_note,manual_by,member_date', ['name_key']),
     sb.from('crm_trial_signups').select('updated_at')
-      .order('updated_at', { ascending: false }).limit(1),
+      .order('updated_at', { ascending: false }).limit(30),
   ]);
   // 測定シートの取り込みが止まると、成約も経路も静かに古いままになる。
-  // 前回に取り込めた時刻を見て、止まっていれば画面で知らせる
+  // 取り込みは毎回まとめて数百件を書き換えるので、いちばん新しい1件では判定しない。
+  // （2026-11-30: 9/17に認証が切れて取り込みが止まったのに、11/26の氏名直し1件だけで
+  //  「4日前に取り込めた」ことになり、74日間この警告が出なかった）
   let syncAgoH = null;
-  const syncRow = ((syncQ && syncQ.data) || [])[0];
+  const syncRows = ((syncQ && syncQ.data) || []);
+  const syncRow = syncRows[9] || syncRows[syncRows.length - 1];
   if (syncRow && syncRow.updated_at) {
     syncAgoH = (Date.now() - new Date(syncRow.updated_at).getTime()) / 3600000;
   }
@@ -3735,6 +3756,15 @@ async function renderTrial() {
   ((nameQ && nameQ.data) || []).forEach(function(x) {
     srcByName[x.name_key + '|' + (x.store || '')] = x;
     if (!srcByName[x.name_key] || x.origin === 'form') srcByName[x.name_key] = x;
+  });
+  // 経路の取り込みが止まっていないか、出どころごとの最終時刻で見る。
+  // 止まると「未設定」が静かに増えるだけで誰にも伝わらないため
+  // （2026-11-30: 測定シートが9/17・カウンセリング回答が11/18から0件のまま気づかれなかった）
+  const srcLast = {};
+  ((nameQ && nameQ.data) || []).forEach(function(x) {
+    if (!x.updated_at) return;
+    const t = new Date(x.updated_at).getTime();
+    if (!srcLast[x.origin] || t > srcLast[x.origin]) srcLast[x.origin] = t;
   });
   const custBy = {};
   const personOf = {};
@@ -3947,7 +3977,7 @@ async function renderTrial() {
   function kanzashiHtml(all) {
     const rows = all.filter(isPortal);
     const byStore = {}, byMonth = {};
-    let cx = 0, visited = 0, won = 0;
+    let cx = 0, visited = 0, won = 0, lastD = '';
     const seen = {};
     rows.forEach(function(r) {
       const k = personKey(r) + '|' + dOf(r);
@@ -3957,6 +3987,7 @@ async function renderTrial() {
       byStore[st] = (byStore[st] || 0) + 1;
       const m = dOf(r).slice(0, 7);
       byMonth[m] = (byMonth[m] || 0) + 1;
+      if (dOf(r) > lastD) lastD = dOf(r);
       if (isCx(r)) { cx++; return; }
       if (dOf(r) < jstToday()) {
         visited++;
@@ -3994,6 +4025,15 @@ async function renderTrial() {
       o += '<a style="pointer-events:none">' + parseInt(m.slice(5, 7), 10) + '月 ' + byMonth[m] + '件</a>';
     });
     o += '</div>';
+    // 掲載が続いているのに連携だけ止まると、ホットペッパー経由がほかの
+    // キャンペーンメニューに紛れて数えられなくなる（2026-11-30: 10/29以降0件）
+    const gapD = lastD ? Math.floor((new Date(jstToday()) - new Date(lastD)) / 86400000) : 0;
+    if (lastD && gapD > 30) {
+      o += '<div class="mhead warn">⚠️ かんざし経由の予約が' + gapD + '日間ありません（最後: '
+        + esc(lastD) + '）。ホットペッパーの掲載が続いているなら、連携かメニュー設定が'
+        + '止まっている可能性があります — その間のホットペッパー経由は、ほかの'
+        + 'キャンペーンメニューに混ざって見えなくなります</div>';
+    }
     o += '<div style="color:var(--sub);font-size:11px;margin-top:6px">'
       + '予約メニューに「(かんざしから自動生成)」と記録が残るため、経路は推定ではなく確定です。'
       + '「連携なし」の店舗はかんざし経由の予約が1件もありません（ホットペッパーを見て'
@@ -4307,7 +4347,19 @@ async function renderTrial() {
       + '</div>';
   }
   html += listHtml(subset, !selStore);
-  html += '<div style="color:var(--sub);font-size:11px;margin:6px 2px">体験キャンペーン（12,000円→1,000円）＋ホットペッパー連携（🔖）の予約を自動抽出（過去120日〜今後92日・5分ごと更新）。名前をタップすると顧客ページ（連絡先・カルテ）へ</div>';
+  html += '<div style="color:var(--sub);font-size:11px;margin:6px 2px">体験キャンペーン（12,000円→1,000円）＋ホットペッパー連携（🔖）の予約を自動抽出（過去120日〜今後92日・5分ごと更新）。経路は ①この画面での指定 ②ホットペッパー連携 ③予約時アンケート ④測定シート・カウンセリング回答 の順で確定します。名前をタップすると顧客ページ（連絡先・カルテ）へ</div>';
+  // 経路の取り込みが止まっているときは、何日前からかを名指しで出す
+  const SRC_NAMES = { sheet: '継続率測定シート', form: 'カウンセリング回答', alias: '氏名の照合' };
+  const srcStale = ['sheet', 'form'].filter(function(o) {
+    return srcLast[o] && (Date.now() - srcLast[o]) / 86400000 > 2;
+  });
+  if (srcStale.length) {
+    html += '<div class="mhead warn">⚠️ 流入経路の取り込みが止まっています — '
+      + srcStale.map(function(o) {
+          return SRC_NAMES[o] + 'は' + Math.floor((Date.now() - srcLast[o]) / 86400000) + '日前から0件';
+        }).join('・')
+      + '。Googleスプレッドシートの再認証が必要です（経路が「未設定」のまま増えます・大地さんにお知らせください）</div>';
+  }
   if (syncAgoH !== null && syncAgoH > 26) {
     const d = Math.floor(syncAgoH / 24);
     html += '<div class="mhead warn">⚠️ 継続率測定シートの取り込みが'
