@@ -1609,6 +1609,28 @@ async function fetchStoresBlocks(fromDate, toDateExcl) {
     return data || [];
   });
 }
+// ブロック同期が止まっていないかを、取り込みの最終時刻で見る。
+// 同期が通ると crm_replace_stores_blocks が対象スタッフの行を全部入れ替えて
+// synced_at=now() を入れるので、いちばん新しい1件でも「まとめて入った時刻」になる。
+// 止まると画面のブロックが静かに古いまま固まる
+// （2026-12-05: STORES管理画面にメールの確認コードが必要になり、11/16から19日間止まっていた）
+async function fetchStbSyncAt() {
+  try {
+    const { data } = await sb.from('crm_stores_blocks').select('synced_at')
+      .order('synced_at', { ascending: false }).limit(1);
+    return (data && data[0] && data[0].synced_at) || '';
+  } catch (e) { return ''; }
+}
+function stbStaleHtml(at) {
+  if (!at) return '';
+  const d = Math.floor((Date.now() - new Date(at).getTime()) / 86400000);
+  if (d <= 2) return '';
+  return '<div class="mhead warn">⚠️ 休み・ブロックの取り込みが' + d + '日前から止まっています'
+    + '（最後: ' + esc(String(at).slice(0, 10)) + '）。'
+    + 'これ以降にスタッフが入れた休み・ブロックは、この画面に出ていません — '
+    + 'STORES管理画面のログインにメールの確認コードが必要になったためです。'
+    + '大地さんにお知らせください（直し方: ターミナルで python3 stores_block_sync.py --login）</div>';
+}
 function sbFor(list, staffName, dateStr) {
   return (list || []).filter(function(x) { return nw(x.staff_name) === nw(staffName) && x.date === dateStr; });
 }
@@ -2104,6 +2126,7 @@ async function renderTimeline(params) {
       fetchShifts(date, d1), shiftCodes(), fetchCalEvents(date, d1),
       fetchAvail(date, d1), fetchStoresBlocks(date, d1),
     ]);
+    const stbAt = await fetchStbSyncAt();
     const data = resQ0.data, error = resQ0.error;
     if (error) { app.innerHTML = '<div class="empty">読み込みエラー: ' + esc(error.message) + '</div>'; return; }
     const dayMeta = await fetchCustMeta(data);
@@ -2117,6 +2140,7 @@ async function renderTimeline(params) {
     const rows = storeSel ? data.filter(function(r) { return r.store_tag === storeSel; }) : data;
 
     let html = tlTabsHtml('day', date, staff);
+    html += stbStaleHtml(stbAt);
     html += '<div class="selbar">'
       + '<button id="tlPrev">←</button>'
       + '<input type="text" id="tlDate" value="' + date + '">'
@@ -2223,6 +2247,7 @@ async function renderTimeline(params) {
       fetchShifts(start, endExcl), shiftCodes(), fetchCalEvents(start, endExcl), fetchAvail(start, endExcl),
       fetchStoresBlocks(start, endExcl),
     ]);
+    const stbAt = await fetchStbSyncAt();
     if (resQ.error) { app.innerHTML = '<div class="empty">読み込みエラー: ' + esc(resQ.error.message) + '</div>'; return; }
     const data = resQ.data || [];
     const wkMeta = await fetchCustMeta(data);
@@ -2249,6 +2274,7 @@ async function renderTimeline(params) {
 
     const wStore = params.get('store') || '';
     let html = tlTabsHtml(mode, date, staff);
+    html += stbStaleHtml(stbAt);
     // 店舗で絞る（同じ店舗で同時に空いている人を探すため・2026-10-11 大地さん要望）
     html += '<div class="chips"><a class="' + (wStore ? '' : 'on') + '" href="'
       + tlHash(mode, { date: date, ym: params.get('ym') || '', staff: staff }) + '">全店</a>';
