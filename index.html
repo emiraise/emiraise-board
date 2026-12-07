@@ -178,6 +178,14 @@
   .tlblock { z-index:3; }
   .tbblk { position:absolute; top:2px; bottom:2px; z-index:0; border-radius:4px; color:#6b6357; font-size:10px; padding:1px 4px; cursor:pointer; overflow:hidden; white-space:nowrap;
     background:repeating-linear-gradient(45deg, #d8d2c6 0 6px, #cdc6b8 6px 12px); }
+  .myfree { position:absolute; top:3px; bottom:3px; z-index:0; border:1.5px dotted #7fbf9f; background:rgba(46,160,110,.04); border-radius:6px; color:#1f6f54; font-size:11px; padding:1px 4px; overflow:hidden; white-space:nowrap; }
+  .mysug { position:absolute; top:2px; bottom:2px; z-index:2; border-radius:6px; background:#f4c25b; color:#5c3d00; font-size:11px; font-weight:800; padding:1px 5px; overflow:hidden; white-space:nowrap; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,.18); }
+  .mysug.done { background:#efe6cf; color:#9a8a68; text-decoration:line-through; font-weight:400; cursor:default; box-shadow:none; opacity:.7; }
+  .mdbtn { background:var(--accent); color:#fff; border:none; border-radius:8px; padding:2px 8px; font-size:12px; cursor:pointer; margin-left:4px; }
+  .mdlist { background:#fffaf0; border:1px solid #f0dca8; border-radius:10px; padding:6px 10px; margin:6px 0; font-size:13px; }
+  .mdlist .mdrow { padding:3px 0; }
+  .mdlist .mdnote { color:var(--sub); font-size:11px; margin-left:6px; }
+  .mdlist .mderr { color:#b3261e; font-size:12px; }
   .tbblk.mv { background:repeating-linear-gradient(45deg, #f6e2b3 0 6px, #f0d698 6px 12px); color:#805e12; border:1px dashed #d8b458; }
   .tlwrap { box-shadow:0 1px 5px rgba(20,45,35,.05); }
   .tlrow:nth-child(even) .tltrack { background-color:#fafcfa; }
@@ -1807,6 +1815,88 @@ async function fetchCalEvents(fromDate, toDateExcl) {
     return data || [];
   });
 }
+async function fetchMyDay(fromDate) {
+  try {
+    const { data, error } = await sb.from('my_day').select('*').eq('date', fromDate).order('start_time');
+    if (error) return [];
+    return data || [];
+  } catch (e) { return []; }
+}
+function myDayPos(x) {
+  const s = Math.max(hm2m(x.start_time), TL_START);
+  const e = Math.min(hm2m(x.end_time), TL_END);
+  if (!x.start_time || !x.end_time || e <= s) return null;
+  return 'left:' + ((s - TL_START) / TL_TOTAL * 100) + '%;width:' + ((e - s) / TL_TOTAL * 100) + '%';
+}
+function myDayRowHtml(items) {
+  let h = '<div class="tlrow"><div class="tlname me">🧭 空きと提案<br><span style="font-size:10px;color:var(--sub)">本人のみ</span></div><div class="tltrack">';
+  items.filter(function(x) { return x.kind === 'busy'; }).forEach(function(x) {
+    const pos = myDayPos(x); if (!pos) return;
+    h += '<div class="tbblk calb" style="' + pos + '" title="' + esc('📅 ' + x.title + '（' + x.start_time + '-' + x.end_time + '）') + '">📅' + esc(x.title) + '</div>';
+  });
+  items.filter(function(x) { return x.kind === 'free'; }).forEach(function(x) {
+    const pos = myDayPos(x); if (!pos) return;
+    h += '<div class="myfree" style="' + pos + '" title="' + esc(x.title + '（' + x.start_time + '-' + x.end_time + '）') + '">' + esc(x.title) + '</div>';
+  });
+  items.filter(function(x) { return x.kind === 'suggest' && x.status !== 'later'; }).forEach(function(x) {
+    const pos = myDayPos(x); if (!pos) return;
+    const tt = esc('💡 ' + x.title + '（' + x.start_time + '-' + x.end_time + '）');
+    if (x.status === 'done') h += '<div class="mysug done" style="' + pos + '" title="' + tt + '">💡' + esc(x.title) + '</div>';
+    else h += '<div class="mysug" data-mdid="' + esc(x.id) + '" style="' + pos + '" title="' + tt + '（クリックで「できた」）">💡' + esc(x.title) + '</div>';
+  });
+  return h + '</div></div>';
+}
+function myDayListHtml(items) {
+  const sg = items.filter(function(x) { return x.kind === 'suggest' && (x.status === 'open' || x.status === 'done'); })
+    .sort(function(a, b) { return String(a.start_time).localeCompare(String(b.start_time)); }).slice(0, 3);
+  if (!sg.length && !items.some(function(x) { return x.kind === 'suggest' && x.status === 'later'; })) return '';
+  let h = '<div class="mdlist"><div style="font-weight:700;margin-bottom:2px">🧭 今日の3つ <span style="font-weight:400;color:var(--sub);font-size:11px">本人のみ</span> <span class="mderr" id="mdErr"></span></div>';
+  sg.forEach(function(x) {
+    h += '<div class="mdrow">💡 ' + esc(String(x.start_time).slice(0, 5)) + '　' + esc(x.title) + (x.minutes ? '（' + esc(String(x.minutes)) + '分）' : '');
+    if (x.status === 'done') h += ' ✅ できた <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="undo">戻す</button>';
+    else h += ' <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="done">できた</button> <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="later">あとで</button>';
+    if (x.note) h += '<span class="mdnote">' + esc(x.note) + '</span>';
+    h += '</div>';
+  });
+  // 「あとで」にした物は 1 行にまとめて、押し間違いを戻せるようにする
+  const lt = items.filter(function(x) { return x.kind === 'suggest' && x.status === 'later'; });
+  if (lt.length) {
+    h += '<div class="mdrow" style="color:var(--sub)">⏸ あとで: ';
+    lt.forEach(function(x, i) {
+      h += (i ? '｜' : '') + esc(x.title) + ' <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="undo">戻す</button>';
+    });
+    h += '</div>';
+  }
+  return h + '</div>';
+}
+function wireMyDay(rerender, seq) {
+  // seq: 描画番号。RPC 待ちの間に別の日・別タブへ移っていたら再描画しない（古い画面で上書きしない・Opus検品 2026-12-08）
+  let busy = false;
+  const run = async function(id, act, el) {
+    if (busy) return;   // 二度押し防止
+    busy = true;
+    if (el) { el.disabled = true; el.style.pointerEvents = 'none'; el.style.opacity = '.6'; }
+    const err = document.getElementById('mdErr');
+    try {
+      const { data, error } = await sb.rpc('my_day_action', { p_id: id, p_action: act });
+      const st = data && (Array.isArray(data) ? data[0] : data);
+      const status = st && st.status;
+      if (error || !(status === 'done' || status === 'later' || status === 'open')) throw new Error('fail');
+      if (stale(seq)) return;
+      rerender();
+    } catch (e) {
+      busy = false;
+      if (el) { el.disabled = false; el.style.pointerEvents = ''; el.style.opacity = ''; }
+      if (err && !stale(seq)) err.textContent = '更新できませんでした';
+    }
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('.mdbtn[data-mdid]'), function(b) {
+    b.onclick = function() { run(b.getAttribute('data-mdid'), b.getAttribute('data-act'), b); };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.mysug[data-mdid]'), function(el) {
+    el.onclick = function() { run(el.getAttribute('data-mdid'), 'done', el); };
+  });
+}
 function calFor(evts, staffName, dateStr) {
   return evts.filter(function(x) { return nw(x.staff_name) === nw(staffName) && x.date === dateStr; });
 }
@@ -2121,10 +2211,11 @@ async function renderTimeline(params) {
   if (mode === 'day') {
     // 8種類のデータを並列取得（従来は1つずつ順番に待っていたため遅かった・2026-09-01高速化）
     const d1 = addDays(date, 1);
-    const [resQ0, dayChecks, dayBlocks, dayShifts, codes, dayCal, dayAvail, dayStBlocks] = await Promise.all([
+    const [resQ0, dayChecks, dayBlocks, dayShifts, codes, dayCal, dayAvail, dayStBlocks, myDay] = await Promise.all([
       fetchRange(date, d1), fetchChecks(date, d1), fetchBlocks(date, d1),
       fetchShifts(date, d1), shiftCodes(), fetchCalEvents(date, d1),
       fetchAvail(date, d1), fetchStoresBlocks(date, d1),
+      fetchMyDay(date),   // 本人だけの「空きと提案」（他スタッフは RLS で 0 件）
     ]);
     const stbAt = await fetchStbSyncAt();
     const data = resQ0.data, error = resQ0.error;
@@ -2191,6 +2282,7 @@ async function renderTimeline(params) {
       html += '<div class="empty">この日の予約はありません</div>';
     } else {
       html += '<div class="tlwrap"><div class="tl">' + tlHeadHtml();
+      if (myDay.length > 0) html += myDayRowHtml(myDay);
       staffs.forEach(function(st) {
         const me = nw(st) === nw(mineName) ? ' me' : '';
         const sh = shiftFor(dayShifts, st, date);
@@ -2205,12 +2297,14 @@ async function renderTimeline(params) {
           + tlBlocksHtml(byStaff(rows, st), dayChecks, dayMeta) + '</div></div>';
       });
       html += '</div></div>';
+      if (myDay.length > 0) html += myDayListHtml(myDay);
       html += '<div style="color:var(--sub);font-size:11px;margin:6px 2px"><span style="color:#1f6f54;font-weight:700">緑点線「空」＝今お客様が予約できる枠（STORES公開情報・10分ごと更新）</span>｜斜線＝シフト外・休み・会議（シフト表/カレンダーから自動）｜グレー＝固定ブロック（休憩・休み）｜<span style="color:#805e12;font-weight:700">琥珀↔＝動かせるブロック</span>。<span style="color:#5a6570;font-weight:700">🚫濃いグレー＝STORESのブロック（先頭が店舗名）。他店のブロックは名前の横に🚫チップで出します</span>｜<span style="color:#6f9a86;font-weight:700">薄い点線「空」＝予約もブロックも無い時間（STORESには未公開＝お客様はまだ予約できません）</span></div>';
     }
     if (stale(_seq)) return;
     app.innerHTML = html;
     const rerenderDay = function() { renderTimeline(params); };
     wireBlockDelete(rerenderDay);
+    wireMyDay(rerenderDay, _seq);
     wireBlockForm(rerenderDay);
     wireTrackQuickAdd();
     document.getElementById('tlPrev').onclick = function() { location.hash = tlHash('day', { date: addDays(date, -1), store: storeSel }); };
