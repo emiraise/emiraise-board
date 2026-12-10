@@ -1914,6 +1914,74 @@ function myDayNowHtml(items) {
 function myDayTopHtml(items) {
   return myDayNowHtml(items) || myDayListHtml(items);
 }
+// ── 📩 確認待ちメール（本人のみ・RLS。2026-12-10 大地さん「大事なメールを拾って、分かっているかを管理したい」）──
+// 未確認＝ボタンを押すまで残る。返信すると家のMacの見回りが自動で「済み」にして消える。
+async function fetchMailWatch() {
+  try {
+    const { data, error } = await sb.from('mail_watch').select('id,account,from_name,subject,need,priority,received_at,status,open_url')
+      .in('status', ['open', 'seen']).limit(60);
+    if (error) return [];
+    const pr = { '高': 0, '中': 1, '低': 2 };
+    return (data || []).sort(function(a, b) {
+      return (pr[a.priority] - pr[b.priority]) || String(b.received_at || '').localeCompare(String(a.received_at || ''));
+    });
+  } catch (e) { return []; }
+}
+function mailWatchHtml(rows) {
+  if (!rows || !rows.length) return '';
+  const unseen = rows.filter(function(x) { return x.status === 'open'; });
+  const seen = rows.filter(function(x) { return x.status === 'seen'; });
+  const acct = { store: 'お店', personal: '個人', phi: 'PHI' };
+  const badge = function(p) {
+    const c = p === '高' ? '#b3261e' : (p === '中' ? '#805e12' : '#5a6570');
+    return '<span style="display:inline-block;min-width:18px;text-align:center;font-size:11px;font-weight:700;color:#fff;background:' + c + ';border-radius:4px;padding:0 4px;margin-right:4px">' + esc(p) + '</span>';
+  };
+  const md = function(x) { return x.received_at ? fmtMD(String(x.received_at).slice(0, 10)) : ''; };
+  const link = function(x) { return x.open_url ? ' <a href="' + esc(x.open_url) + '" target="_blank" rel="noopener" style="font-size:12px;color:var(--accent)">開く</a>' : ''; };
+  const btn = function(x, act, label) { return ' <button class="mdbtn" data-mwid="' + esc(x.id) + '" data-act="' + act + '">' + label + '</button>'; };
+  let h = '<div class="card" style="border-left:5px solid #b3261e;background:#fff7f6">'
+    + '<div style="font-weight:800;font-size:15px">📩 確認待ちメール <span style="font-weight:400;color:var(--sub);font-size:11px">本人のみ・返信すると自動で消えます</span> <span class="mderr" id="mwErr"></span></div>';
+  if (unseen.length) {
+    h += '<div style="font-size:12px;color:#b3261e;font-weight:700;margin-top:4px">未確認 ' + unseen.length + '件</div>';
+    unseen.forEach(function(x) {
+      h += '<div class="mdrow" style="padding:4px 0;border-top:1px dashed #f0d0cc">' + badge(x.priority)
+        + '<b>' + esc(x.from_name || '') + '</b>：' + esc(x.need || x.subject || '')
+        + ' <span style="color:var(--sub);font-size:11px">' + esc(md(x)) + '・' + esc(acct[x.account] || '') + '</span>' + link(x)
+        + '<div style="margin-top:2px">' + btn(x, 'seen', '見た') + btn(x, 'todo', 'やることにする') + btn(x, 'dismiss', '対応不要') + '</div></div>';
+    });
+  } else {
+    h += '<div style="color:var(--sub);margin-top:4px">未確認のメールはありません ✅</div>';
+  }
+  if (seen.length) {
+    h += '<div style="font-size:12px;color:var(--sub);font-weight:700;margin-top:6px">見た・まだ返事なし ' + seen.length + '件</div>';
+    seen.forEach(function(x) {
+      h += '<div class="mdrow" style="color:var(--sub);font-size:12px">' + badge(x.priority) + esc(x.from_name || '') + '：' + esc(x.need || x.subject || '') + link(x)
+        + btn(x, 'todo', 'やることにする') + btn(x, 'dismiss', '対応不要') + btn(x, 'undo', '戻す') + '</div>';
+    });
+  }
+  return h + '</div>';
+}
+function wireMailWatch(rerender, seq) {
+  let busy = false;
+  Array.prototype.forEach.call(document.querySelectorAll('.mdbtn[data-mwid]'), function(b) {
+    b.onclick = async function() {
+      if (busy) return;
+      busy = true;
+      b.disabled = true; b.style.opacity = '.6';
+      try {
+        const { data, error } = await sb.rpc('mail_watch_action', { p_id: b.getAttribute('data-mwid'), p_action: b.getAttribute('data-act') });
+        const st = data && (Array.isArray(data) ? data[0] : data);
+        if (error || !st || st.status === 'none' || st.status === 'unknown') throw new Error('fail');
+        if (stale(seq)) return;
+        rerender();
+      } catch (e) {
+        busy = false; b.disabled = false; b.style.opacity = '';
+        const err = document.getElementById('mwErr');
+        if (err && !stale(seq)) err.textContent = '更新できませんでした';
+      }
+    };
+  });
+}
 let MD_NOW_TIMER = null;
 function startMyDayNowTimer(items, rerender, seq) {
   if (MD_NOW_TIMER) clearInterval(MD_NOW_TIMER);
@@ -2272,6 +2340,7 @@ async function renderTimeline(params) {
       fetchAvail(date, d1), fetchStoresBlocks(date, d1),
       fetchMyDay(date),   // 本人だけの「空きと提案」（他スタッフは RLS で 0 件）
     ]);
+    const mailRowsTl = date === today ? await fetchMailWatch() : [];
     const stbAt = await fetchStbSyncAt();
     const data = resQ0.data, error = resQ0.error;
     if (error) { app.innerHTML = '<div class="empty">読み込みエラー: ' + esc(error.message) + '</div>'; return; }
@@ -2333,6 +2402,7 @@ async function renderTimeline(params) {
     });
     if (mineOnly) staffs = staffs.filter(function(st) { return nw(st) === nw(mineName); });
     // 2026-12-10 大地さん「一番下の『今日の空きにやること』を上に」: 今日はタイムラインより上に置く（本人のみ・他スタッフは0件で何も出ない）
+    html += mailWatchHtml(mailRowsTl);
     if (myDay.length > 0) {
       html += date === today ? '<div id="mdNow">' + myDayTopHtml(myDay) + '</div>' : myDayListHtml(myDay);
     }
@@ -2363,6 +2433,7 @@ async function renderTimeline(params) {
     const rerenderDay = function() { renderTimeline(params); };
     wireBlockDelete(rerenderDay);
     wireMyDay(rerenderDay, _seq);
+    if (mailRowsTl.length) wireMailWatch(rerenderDay, _seq);
     if (date === today && myDay.length > 0) startMyDayNowTimer(myDay, rerenderDay, _seq);   // 2分ごとに「いま空いています」を更新
     wireBlockForm(rerenderDay);
     wireTrackQuickAdd();
@@ -5855,6 +5926,7 @@ async function renderMyPage(params) {
   if (stale(_seq)) return;
   // 本人だけの「空きと宿題」（他スタッフは RLS で 0 件＝何も出ない）
   const myDayRows = await fetchMyDay(todayS);
+  const mailRows = await fetchMailWatch();   // 本人だけ（他スタッフは RLS で 0 件）
   if (stale(_seq)) return;
 
   const custs = attachKarte((custQ && custQ.data) || [], karteQ);
@@ -6330,6 +6402,7 @@ async function renderMyPage(params) {
   // 店長・経営は「店舗のこと」が本題、一般スタッフは「自分のこと」が本題。
   // どちらも同じ材料だが、上から読む順番を変える（2026-10-11 大地さん要望）
   // 「いま空いています → これをどうぞ」は一番上（2026-12-09 大地さん「よく見るのは顧客ボード。空いた時にこれをやる、が出てほしい」）
+  html += mailWatchHtml(mailRows);
   html += '<div id="mdNow">' + myDayTopHtml(myDayRows) + '</div>';
   if (role === 'manager' || role === 'admin') {
     html += secStore + secTodo + secAsk + secDay + secCalls;
@@ -6345,6 +6418,7 @@ async function renderMyPage(params) {
 
   if (stale(_seq)) return;
   app.innerHTML = html;
+  if (mailRows.length) wireMailWatch(function() { renderMyPage(params); }, _seq);
   if (myDayRows.length) {
     const rerenderMe = function() { renderMyPage(params); };
     wireMyDay(rerenderMe, _seq);
