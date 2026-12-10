@@ -1910,13 +1910,17 @@ function myDayNowHtml(items) {
   }
   return h + '<div class="mderr" id="mdErr"></div></div>' + myDayListHtml(items).replace('id="mdErr"', '');
 }
+// 「いま空いています」カードが出ない時間帯（次の空きも無い等）でも、今日の宿題一覧は必ず見せる（2026-12-10）
+function myDayTopHtml(items) {
+  return myDayNowHtml(items) || myDayListHtml(items);
+}
 let MD_NOW_TIMER = null;
 function startMyDayNowTimer(items, rerender, seq) {
   if (MD_NOW_TIMER) clearInterval(MD_NOW_TIMER);
   MD_NOW_TIMER = setInterval(function() {
     const el = document.getElementById('mdNow');
     if (!el || stale(seq)) { clearInterval(MD_NOW_TIMER); MD_NOW_TIMER = null; return; }
-    el.innerHTML = myDayNowHtml(items);
+    el.innerHTML = myDayTopHtml(items);
     wireMyDay(rerender, seq);
   }, 120000);
 }
@@ -2328,6 +2332,10 @@ async function renderTimeline(params) {
       return am - bm || staffRank(a) - staffRank(b) || a.localeCompare(b, 'ja');
     });
     if (mineOnly) staffs = staffs.filter(function(st) { return nw(st) === nw(mineName); });
+    // 2026-12-10 大地さん「一番下の『今日の空きにやること』を上に」: 今日はタイムラインより上に置く（本人のみ・他スタッフは0件で何も出ない）
+    if (myDay.length > 0) {
+      html += date === today ? '<div id="mdNow">' + myDayTopHtml(myDay) + '</div>' : myDayListHtml(myDay);
+    }
     html += blockFormHtml(staffs, staffs[0] || '', date);
     if (!staffs.length) {
       html += '<div class="empty">この日の予約はありません</div>';
@@ -2348,7 +2356,6 @@ async function renderTimeline(params) {
           + tlBlocksHtml(byStaff(rows, st), dayChecks, dayMeta) + '</div></div>';
       });
       html += '</div></div>';
-      if (myDay.length > 0) html += myDayListHtml(myDay);
       html += '<div style="color:var(--sub);font-size:11px;margin:6px 2px"><span style="color:#1f6f54;font-weight:700">緑点線「空」＝今お客様が予約できる枠（STORES公開情報・10分ごと更新）</span>｜斜線＝シフト外・休み・会議（シフト表/カレンダーから自動）｜グレー＝固定ブロック（休憩・休み）｜<span style="color:#805e12;font-weight:700">琥珀↔＝動かせるブロック</span>。<span style="color:#5a6570;font-weight:700">🚫濃いグレー＝STORESのブロック（先頭が店舗名）。他店のブロックは名前の横に🚫チップで出します</span>｜<span style="color:#6f9a86;font-weight:700">薄い点線「空」＝予約もブロックも無い時間（STORESには未公開＝お客様はまだ予約できません）</span></div>';
     }
     if (stale(_seq)) return;
@@ -2356,6 +2363,7 @@ async function renderTimeline(params) {
     const rerenderDay = function() { renderTimeline(params); };
     wireBlockDelete(rerenderDay);
     wireMyDay(rerenderDay, _seq);
+    if (date === today && myDay.length > 0) startMyDayNowTimer(myDay, rerenderDay, _seq);   // 2分ごとに「いま空いています」を更新
     wireBlockForm(rerenderDay);
     wireTrackQuickAdd();
     document.getElementById('tlPrev').onclick = function() { location.hash = tlHash('day', { date: addDays(date, -1), store: storeSel }); };
@@ -6322,7 +6330,7 @@ async function renderMyPage(params) {
   // 店長・経営は「店舗のこと」が本題、一般スタッフは「自分のこと」が本題。
   // どちらも同じ材料だが、上から読む順番を変える（2026-10-11 大地さん要望）
   // 「いま空いています → これをどうぞ」は一番上（2026-12-09 大地さん「よく見るのは顧客ボード。空いた時にこれをやる、が出てほしい」）
-  html += '<div id="mdNow">' + myDayNowHtml(myDayRows) + '</div>';
+  html += '<div id="mdNow">' + myDayTopHtml(myDayRows) + '</div>';
   if (role === 'manager' || role === 'admin') {
     html += secStore + secTodo + secAsk + secDay + secCalls;
   } else {
