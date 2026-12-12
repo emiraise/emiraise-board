@@ -1918,14 +1918,33 @@ function myDayTopHtml(items) {
 // 未確認＝ボタンを押すまで残る。返信すると家のMacの見回りが自動で「済み」にして消える。
 async function fetchMailWatch() {
   try {
-    const { data, error } = await sb.from('mail_watch').select('id,account,from_name,subject,need,priority,received_at,status,open_url')
+    const { data, error } = await sb.from('mail_watch').select('id,account,from_name,subject,need,priority,received_at,status,open_url,due_date')
       .in('status', ['open', 'seen']).limit(60);
     if (error) return [];
     const pr = { '高': 0, '中': 1, '低': 2 };
+    // 2026-12-12: 期限が明日までの物を一番上に、あとは優先度→期限→新しい順
+    const soon = mwDueDays(1);
+    const near = function(x) { return x.due_date && x.due_date <= soon ? 0 : 1; };
     return (data || []).sort(function(a, b) {
-      return (pr[a.priority] - pr[b.priority]) || String(b.received_at || '').localeCompare(String(a.received_at || ''));
+      return (near(a) - near(b)) || (pr[a.priority] - pr[b.priority])
+        || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))
+        || String(b.received_at || '').localeCompare(String(a.received_at || ''));
     });
   } catch (e) { return []; }
+}
+function mwDueDays(n) {
+  const d = new Date(jstToday() + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+// 期限ラベル（2026-12-12 大地さん「いつまでにやらなきゃいけないかを自動で」）
+function mwDueTag(x) {
+  if (!x.due_date) return '';
+  const t = jstToday(), d = String(x.due_date).slice(0, 10);
+  let label = '〆' + fmtMD(d), c = '#805e12';
+  if (d < t) { label = '期限切れ ' + fmtMD(d); c = '#b3261e'; }
+  else if (d === t) { label = '今日まで'; c = '#b3261e'; }
+  else if (d === mwDueDays(1)) { label = '明日まで'; c = '#c25e00'; }
+  return ' <span style="font-size:11px;font-weight:700;color:#fff;background:' + c + ';border-radius:4px;padding:0 5px">' + esc(label) + '</span>';
 }
 function mailWatchHtml(rows) {
   if (!rows || !rows.length) return '';
@@ -1945,7 +1964,7 @@ function mailWatchHtml(rows) {
     h += '<div style="font-size:12px;color:#b3261e;font-weight:700;margin-top:4px">未確認 ' + unseen.length + '件</div>';
     unseen.forEach(function(x) {
       h += '<div class="mdrow" style="padding:4px 0;border-top:1px dashed #f0d0cc">' + badge(x.priority)
-        + '<b>' + esc(x.from_name || '') + '</b>：' + esc(x.need || x.subject || '')
+        + '<b>' + esc(x.from_name || '') + '</b>：' + esc(x.need || x.subject || '') + mwDueTag(x)
         + ' <span style="color:var(--sub);font-size:11px">' + esc(md(x)) + '・' + esc(acct[x.account] || '') + '</span>' + link(x)
         + '<div style="margin-top:2px">' + btn(x, 'seen', '見た') + btn(x, 'todo', 'やることにする') + btn(x, 'dismiss', '対応不要') + '</div></div>';
     });
@@ -1955,7 +1974,7 @@ function mailWatchHtml(rows) {
   if (seen.length) {
     h += '<div style="font-size:12px;color:var(--sub);font-weight:700;margin-top:6px">見た・まだ返事なし ' + seen.length + '件</div>';
     seen.forEach(function(x) {
-      h += '<div class="mdrow" style="color:var(--sub);font-size:12px">' + badge(x.priority) + esc(x.from_name || '') + '：' + esc(x.need || x.subject || '') + link(x)
+      h += '<div class="mdrow" style="color:var(--sub);font-size:12px">' + badge(x.priority) + esc(x.from_name || '') + '：' + esc(x.need || x.subject || '') + mwDueTag(x) + link(x)
         + btn(x, 'todo', 'やることにする') + btn(x, 'dismiss', '対応不要') + btn(x, 'undo', '戻す') + '</div>';
     });
   }
