@@ -1980,6 +1980,48 @@ function mailWatchHtml(rows) {
   }
   return h + '</div>';
 }
+// ── ⏰ 期限が近いやること（本人のみ・2026-12-12 大地さん「期限のリマインドは顧客ボードに」）──
+// 宿題のうち期限が「1週間前に過ぎた〜3日後」の物。RPC my_due_tasks は本人以外は forbidden → 0 件で何も出ない。
+async function fetchDueTasks() {
+  try {
+    const { data, error } = await sb.rpc('my_due_tasks');
+    if (error) return [];
+    return data || [];
+  } catch (e) { return []; }
+}
+function dueTasksHtml(rows) {
+  if (!rows || !rows.length) return '';
+  const src = { mail_promise: '（メールで約束）', mail_watch: '（メール）' };
+  let h = '<div class="card" style="border-left:5px solid #c25e00;background:#fff8ef">'
+    + '<div style="font-weight:800;font-size:15px">⏰ 期限が近いやること <span style="font-weight:400;color:var(--sub);font-size:11px">本人のみ・3日以内と期限切れ</span> <span class="mderr" id="dtErr"></span></div>';
+  rows.forEach(function(x) {
+    h += '<div class="mdrow" style="padding:4px 0;border-top:1px dashed #f3dcc2">' + mwDueTag(x).replace(/^ /, '') + ' '
+      + esc(x.title || '') + ' <span style="color:var(--sub);font-size:11px">' + esc(src[x.source] || '') + '</span>'
+      + ' <button class="mdbtn" data-dtid="' + esc(x.id) + '" data-act="done">できた</button></div>';
+  });
+  return h + '</div>';
+}
+function wireDueTasks(rerender, seq) {
+  let busy = false;
+  Array.prototype.forEach.call(document.querySelectorAll('.mdbtn[data-dtid]'), function(b) {
+    b.onclick = async function() {
+      if (busy) return;
+      busy = true;
+      b.disabled = true; b.style.opacity = '.6';
+      try {
+        const { data, error } = await sb.rpc('due_task_action', { p_id: b.getAttribute('data-dtid'), p_action: b.getAttribute('data-act') });
+        const st = data && (Array.isArray(data) ? data[0] : data);
+        if (error || !st || st.status === 'unknown') throw new Error('fail');
+        if (stale(seq)) return;
+        rerender();
+      } catch (e) {
+        busy = false; b.disabled = false; b.style.opacity = '';
+        const err = document.getElementById('dtErr');
+        if (err && !stale(seq)) err.textContent = '更新できませんでした';
+      }
+    };
+  });
+}
 function wireMailWatch(rerender, seq) {
   let busy = false;
   Array.prototype.forEach.call(document.querySelectorAll('.mdbtn[data-mwid]'), function(b) {
@@ -2360,6 +2402,7 @@ async function renderTimeline(params) {
       fetchMyDay(date),   // 本人だけの「空きと提案」（他スタッフは RLS で 0 件）
     ]);
     const mailRowsTl = date === today ? await fetchMailWatch() : [];
+    const dueRowsTl = date === today ? await fetchDueTasks() : [];
     const stbAt = await fetchStbSyncAt();
     const data = resQ0.data, error = resQ0.error;
     if (error) { app.innerHTML = '<div class="empty">読み込みエラー: ' + esc(error.message) + '</div>'; return; }
@@ -2421,6 +2464,7 @@ async function renderTimeline(params) {
     });
     if (mineOnly) staffs = staffs.filter(function(st) { return nw(st) === nw(mineName); });
     // 2026-12-10 大地さん「一番下の『今日の空きにやること』を上に」: 今日はタイムラインより上に置く（本人のみ・他スタッフは0件で何も出ない）
+    html += dueTasksHtml(dueRowsTl);
     html += mailWatchHtml(mailRowsTl);
     if (myDay.length > 0) {
       html += date === today ? '<div id="mdNow">' + myDayTopHtml(myDay) + '</div>' : myDayListHtml(myDay);
@@ -2453,6 +2497,7 @@ async function renderTimeline(params) {
     wireBlockDelete(rerenderDay);
     wireMyDay(rerenderDay, _seq);
     if (mailRowsTl.length) wireMailWatch(rerenderDay, _seq);
+    if (dueRowsTl.length) wireDueTasks(rerenderDay, _seq);
     if (date === today && myDay.length > 0) startMyDayNowTimer(myDay, rerenderDay, _seq);   // 2分ごとに「いま空いています」を更新
     wireBlockForm(rerenderDay);
     wireTrackQuickAdd();
@@ -5946,6 +5991,7 @@ async function renderMyPage(params) {
   // 本人だけの「空きと宿題」（他スタッフは RLS で 0 件＝何も出ない）
   const myDayRows = await fetchMyDay(todayS);
   const mailRows = await fetchMailWatch();   // 本人だけ（他スタッフは RLS で 0 件）
+  const dueRows = await fetchDueTasks();     // 本人だけ（他スタッフは forbidden で 0 件）
   if (stale(_seq)) return;
 
   const custs = attachKarte((custQ && custQ.data) || [], karteQ);
@@ -6421,6 +6467,7 @@ async function renderMyPage(params) {
   // 店長・経営は「店舗のこと」が本題、一般スタッフは「自分のこと」が本題。
   // どちらも同じ材料だが、上から読む順番を変える（2026-10-11 大地さん要望）
   // 「いま空いています → これをどうぞ」は一番上（2026-12-09 大地さん「よく見るのは顧客ボード。空いた時にこれをやる、が出てほしい」）
+  html += dueTasksHtml(dueRows);
   html += mailWatchHtml(mailRows);
   html += '<div id="mdNow">' + myDayTopHtml(myDayRows) + '</div>';
   if (role === 'manager' || role === 'admin') {
@@ -6438,6 +6485,7 @@ async function renderMyPage(params) {
   if (stale(_seq)) return;
   app.innerHTML = html;
   if (mailRows.length) wireMailWatch(function() { renderMyPage(params); }, _seq);
+  if (dueRows.length) wireDueTasks(function() { renderMyPage(params); }, _seq);
   if (myDayRows.length) {
     const rerenderMe = function() { renderMyPage(params); };
     wireMyDay(rerenderMe, _seq);
