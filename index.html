@@ -181,6 +181,7 @@
   .myfree { position:absolute; top:3px; bottom:3px; z-index:0; border:1.5px dotted #7fbf9f; background:rgba(46,160,110,.04); border-radius:6px; color:#1f6f54; font-size:11px; padding:1px 4px; overflow:hidden; white-space:nowrap; }
   .mysug { position:absolute; top:2px; bottom:2px; z-index:2; border-radius:6px; background:#f4c25b; color:#5c3d00; font-size:11px; font-weight:800; padding:1px 5px; overflow:hidden; white-space:nowrap; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,.18); }
   .mysug.done { background:#efe6cf; color:#9a8a68; text-decoration:line-through; font-weight:400; cursor:default; box-shadow:none; opacity:.7; }
+  .tlinks a.tlchip { display:inline-block; font-size:11px; color:var(--accent); background:#eef6f3; border:1px solid #cfe5dc; border-radius:99px; padding:0 8px; margin:2px 0 0 4px; text-decoration:none; white-space:nowrap; }
   .mdbtn { background:var(--accent); color:#fff; border:none; border-radius:8px; padding:2px 8px; font-size:12px; cursor:pointer; margin-left:4px; }
   .mdlist { background:#fffaf0; border:1px solid #f0dca8; border-radius:10px; padding:6px 10px; margin:6px 0; font-size:13px; }
   .mdlist .mdrow { padding:3px 0; }
@@ -1858,7 +1859,7 @@ function myDayListHtml(items) {
   if (!sg.length && !items.some(function(x) { return x.kind === 'suggest' && x.status === 'later'; })) return '';
   let h = '<div class="mdlist"><div style="font-weight:700;margin-bottom:2px">🧭 今日の空きにやること <span style="font-weight:400;color:var(--sub);font-size:11px">本人のみ</span> <span class="mderr" id="mdErr"></span></div>';
   sg.forEach(function(x) {
-    h += '<div class="mdrow">💡 ' + esc(String(x.start_time).slice(0, 5)) + '　' + esc(x.title) + (x.minutes ? '（' + esc(String(x.minutes)) + '分）' : '');
+    h += '<div class="mdrow">💡 ' + esc(String(x.start_time).slice(0, 5)) + '　' + esc(x.title) + (x.minutes ? '（' + esc(String(x.minutes)) + '分）' : '') + tlSpan(x.task_id);
     if (x.status === 'done') h += ' ✅ できた <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="undo">戻す</button>';
     else h += ' <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="done">できた</button> <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="later">あとで</button>';
     if (x.note) h += '<span class="mdnote">' + esc(x.note) + '</span>';
@@ -1898,7 +1899,7 @@ function myDayNowHtml(items) {
     h += '<div style="font-weight:800;font-size:15px">⏰ いま空いています（〜' + esc(String(free.end_time).slice(0, 5)) + '・あと' + left + '分）</div>';
     if (sg) {
       h += '<div style="font-size:15px;margin-top:4px">💡 これをどうぞ: <b>' + esc(sg.title) + '</b>'
-        + (sg.minutes ? '（' + esc(String(sg.minutes)) + '分）' : '') + btns(sg) + '</div>';
+        + (sg.minutes ? '（' + esc(String(sg.minutes)) + '分）' : '') + btns(sg) + tlSpan(sg.task_id) + '</div>';
     } else {
       h += '<div style="color:var(--sub);margin-top:4px">この空きに収まる宿題はありません。ひと息どうぞ</div>';
     }
@@ -1906,7 +1907,7 @@ function myDayNowHtml(items) {
     const nx = sugs.filter(function(s) { return String(s.start_time) > now; })[0];
     if (!nx) return '';
     h += '<div style="font-weight:700">🕒 次の空き ' + esc(String(nx.start_time).slice(0, 5)) + '〜 にやること</div>'
-      + '<div style="margin-top:4px">💡 ' + esc(nx.title) + (nx.minutes ? '（' + esc(String(nx.minutes)) + '分）' : '') + btns(nx) + '</div>';
+      + '<div style="margin-top:4px">💡 ' + esc(nx.title) + (nx.minutes ? '（' + esc(String(nx.minutes)) + '分）' : '') + btns(nx) + tlSpan(nx.task_id) + '</div>';
   }
   return h + '<div class="mderr" id="mdErr"></div></div>' + myDayListHtml(items).replace('id="mdErr"', '');
 }
@@ -1989,6 +1990,33 @@ async function fetchDueTasks() {
     return data || [];
   } catch (e) { return []; }
 }
+// ── やることのリンク（手順・サイト・Slack・相談するチャット。本人のみ・2026-12-14）──
+// 大地さん「どうしたらいいかの手続きのリンク、Chromeに飛ばす、ピン留めのどのチャットで話せばいいか、全部わかるように」
+// tasks.links（[{label,url}]）＋確認待ちメールの「開く」を RPC my_task_links で取る。本人以外は forbidden → 何も出ない。
+const TL_CACHE = {};
+function tlSafe(u) { return /^(https:\/\/|claude:\/\/|slack:\/\/)/.test(String(u || '')); }
+function tlChips(links) {
+  return (links || []).filter(function(l) { return l && tlSafe(l.url); }).map(function(l) {
+    const ext = /^https:/.test(l.url) ? ' target="_blank" rel="noopener"' : '';
+    return '<a class="tlchip" href="' + esc(l.url) + '"' + ext + '>' + esc(l.label || '開く') + '</a>';
+  }).join('');
+}
+function tlSpan(id) {
+  if (!id) return '';
+  return '<span class="tlinks" data-tlid="' + esc(id) + '">' + (TL_CACHE[id] ? tlChips(TL_CACHE[id]) : '') + '</span>';
+}
+async function decorateTaskLinks(seq) {
+  const spans = Array.prototype.slice.call(document.querySelectorAll('.tlinks[data-tlid]'));
+  const ids = spans.map(function(x) { return x.getAttribute('data-tlid'); })
+    .filter(function(v, i, a) { return v && a.indexOf(v) === i; });
+  if (!ids.length) return;
+  try {
+    const { data, error } = await sb.rpc('my_task_links', { p_ids: ids });
+    if (error || !data || stale(seq)) return;
+    data.forEach(function(r) { TL_CACHE[r.id] = r.links || []; });
+    spans.forEach(function(x) { x.innerHTML = tlChips(TL_CACHE[x.getAttribute('data-tlid')]); });
+  } catch (e) {}
+}
 function dueTasksHtml(rows) {
   if (!rows || !rows.length) return '';
   const src = { mail_promise: '（メールで約束）', slack_promise: '（Slackで約束）', mail_watch: '（確認待ちから）' };
@@ -1997,6 +2025,7 @@ function dueTasksHtml(rows) {
   rows.forEach(function(x) {
     h += '<div class="mdrow" style="padding:4px 0;border-top:1px dashed #f3dcc2">' + mwDueTag(x).replace(/^ /, '') + ' '
       + esc(x.title || '') + ' <span style="color:var(--sub);font-size:11px">' + esc(src[x.source] || '') + '</span>'
+      + tlSpan(x.id)
       + ' <button class="mdbtn" data-dtid="' + esc(x.id) + '" data-act="done">できた</button></div>';
   });
   return h + '</div>';
@@ -2021,6 +2050,7 @@ function wireDueTasks(rerender, seq) {
       }
     };
   });
+  decorateTaskLinks(seq);
 }
 function wireMailWatch(rerender, seq) {
   let busy = false;
@@ -2080,6 +2110,7 @@ function wireMyDay(rerender, seq) {
   Array.prototype.forEach.call(document.querySelectorAll('.mysug[data-mdid]'), function(el) {
     el.onclick = function() { run(el.getAttribute('data-mdid'), 'done', el); };
   });
+  decorateTaskLinks(seq);
 }
 function calFor(evts, staffName, dateStr) {
   return evts.filter(function(x) { return nw(x.staff_name) === nw(staffName) && x.date === dateStr; });
