@@ -1881,6 +1881,7 @@ function jstNowHM() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
 }
 function myDayNowHtml(items) {
+  // 2026-12-14 大地さん「空いてる時に『今このタイミングでこれをやって』のリストを復活」: 一番上に置き、今の空きに入る提案を最大4件のリストで出す
   if (!items || !items.length) return '';
   const now = jstNowHM();
   const sugs = items.filter(function(x) { return x.kind === 'suggest' && x.status === 'open'; })
@@ -1892,22 +1893,34 @@ function myDayNowHtml(items) {
     return ' <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="done">できた</button>'
       + ' <button class="mdbtn" data-mdid="' + esc(x.id) + '" data-act="later">あとで</button>';
   };
-  let h = '<div class="card" style="border-left:5px solid #1f6f54;background:#f2faf6">';
+  const line = function(x, i) {
+    return '<div class="mdrow" style="padding:5px 0;border-top:1px dashed #cfe8dc;font-size:' + (i ? '14px' : '15px') + '">'
+      + (i ? '　' : '👉 ') + '<span style="color:var(--sub);font-size:12px">' + esc(String(x.start_time).slice(0, 5)) + '〜</span> '
+      + (i ? esc(x.title) : '<b>' + esc(x.title) + '</b>')
+      + (x.minutes ? '（' + esc(String(x.minutes)) + '分）' : '') + tlSpan(x.task_id) + btns(x) + '</div>';
+  };
+  let h = '<div class="card" style="border-left:6px solid #1f6f54;background:#eef9f3">';
   if (free) {
     const left = hm2m(free.end_time) - hm2m(now);
-    const sg = sugs.filter(function(s) { return String(s.start_time) < String(free.end_time) && String(s.end_time) > now; })[0];
-    h += '<div style="font-weight:800;font-size:15px">⏰ いま空いています（〜' + esc(String(free.end_time).slice(0, 5)) + '・あと' + left + '分）</div>';
-    if (sg) {
-      h += '<div style="font-size:15px;margin-top:4px">💡 これをどうぞ: <b>' + esc(sg.title) + '</b>'
-        + (sg.minutes ? '（' + esc(String(sg.minutes)) + '分）' : '') + btns(sg) + tlSpan(sg.task_id) + '</div>';
+    const list = sugs.filter(function(s) { return String(s.start_time) < String(free.end_time) && String(s.end_time) > now; }).slice(0, 4);
+    h += '<div style="font-weight:800;font-size:16px">🟢 今やること <span style="font-weight:600;font-size:13px;color:#1f6f54">いま空いています（〜' + esc(String(free.end_time).slice(0, 5)) + '・あと' + left + '分）</span></div>';
+    if (list.length) {
+      h += '<div style="color:var(--sub);font-size:11px;margin:2px 0 2px">上から順にどうぞ。終わったら「できた」、今日やらないなら「あとで」</div>';
+      list.forEach(function(x, i) { h += line(x, i); });
     } else {
       h += '<div style="color:var(--sub);margin-top:4px">この空きに収まる宿題はありません。ひと息どうぞ</div>';
     }
   } else {
     const nx = sugs.filter(function(s) { return String(s.start_time) > now; })[0];
     if (!nx) return '';
-    h += '<div style="font-weight:700">🕒 次の空き ' + esc(String(nx.start_time).slice(0, 5)) + '〜 にやること</div>'
-      + '<div style="margin-top:4px">💡 ' + esc(nx.title) + (nx.minutes ? '（' + esc(String(nx.minutes)) + '分）' : '') + btns(nx) + tlSpan(nx.task_id) + '</div>';
+    const slot = items.filter(function(x) {
+      return x.kind === 'free' && String(x.start_time) <= String(nx.start_time) && String(nx.start_time) < String(x.end_time);
+    })[0];
+    const list = sugs.filter(function(s) {
+      return String(s.start_time) >= String(nx.start_time) && (!slot || String(s.start_time) < String(slot.end_time));
+    }).slice(0, 3);
+    h += '<div style="font-weight:800;font-size:15px">🕒 次の空き ' + esc(String(nx.start_time).slice(0, 5)) + '〜' + (slot ? esc(String(slot.end_time).slice(0, 5)) : '') + ' にやること</div>';
+    list.forEach(function(x, i) { h += line(x, i); });
   }
   return h + '<div class="mderr" id="mdErr"></div></div>' + myDayListHtml(items).replace('id="mdErr"', '');
 }
@@ -2495,11 +2508,12 @@ async function renderTimeline(params) {
     });
     if (mineOnly) staffs = staffs.filter(function(st) { return nw(st) === nw(mineName); });
     // 2026-12-10 大地さん「一番下の『今日の空きにやること』を上に」: 今日はタイムラインより上に置く（本人のみ・他スタッフは0件で何も出ない）
-    html += dueTasksHtml(dueRowsTl);
-    html += mailWatchHtml(mailRowsTl);
+    // 2026-12-14: 「今やること」を期限・確認待ちより上へ戻す（下に押し出されて見えなくなっていた）
     if (myDay.length > 0) {
       html += date === today ? '<div id="mdNow">' + myDayTopHtml(myDay) + '</div>' : myDayListHtml(myDay);
     }
+    html += dueTasksHtml(dueRowsTl);
+    html += mailWatchHtml(mailRowsTl);
     html += blockFormHtml(staffs, staffs[0] || '', date);
     if (!staffs.length) {
       html += '<div class="empty">この日の予約はありません</div>';
@@ -6498,9 +6512,10 @@ async function renderMyPage(params) {
   // 店長・経営は「店舗のこと」が本題、一般スタッフは「自分のこと」が本題。
   // どちらも同じ材料だが、上から読む順番を変える（2026-10-11 大地さん要望）
   // 「いま空いています → これをどうぞ」は一番上（2026-12-09 大地さん「よく見るのは顧客ボード。空いた時にこれをやる、が出てほしい」）
+  // 2026-12-14: 「今やること」を期限・確認待ちより上へ戻す（下に押し出されて見えなくなっていた）
+  html += '<div id="mdNow">' + myDayTopHtml(myDayRows) + '</div>';
   html += dueTasksHtml(dueRows);
   html += mailWatchHtml(mailRows);
-  html += '<div id="mdNow">' + myDayTopHtml(myDayRows) + '</div>';
   if (role === 'manager' || role === 'admin') {
     html += secStore + secTodo + secAsk + secDay + secCalls;
   } else {
