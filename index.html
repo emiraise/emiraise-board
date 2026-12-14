@@ -1950,7 +1950,7 @@ function mailWatchHtml(rows) {
   if (!rows || !rows.length) return '';
   const unseen = rows.filter(function(x) { return x.status === 'open'; });
   const seen = rows.filter(function(x) { return x.status === 'seen'; });
-  const acct = { store: 'お店', personal: '個人', phi: 'PHI' };
+  const acct = { store: 'お店', personal: '個人', phi: 'PHI', slack: 'Slack' };
   const badge = function(p) {
     const c = p === '高' ? '#b3261e' : (p === '中' ? '#805e12' : '#5a6570');
     return '<span style="display:inline-block;min-width:18px;text-align:center;font-size:11px;font-weight:700;color:#fff;background:' + c + ';border-radius:4px;padding:0 4px;margin-right:4px">' + esc(p) + '</span>';
@@ -1959,7 +1959,7 @@ function mailWatchHtml(rows) {
   const link = function(x) { return x.open_url ? ' <a href="' + esc(x.open_url) + '" target="_blank" rel="noopener" style="font-size:12px;color:var(--accent)">開く</a>' : ''; };
   const btn = function(x, act, label) { return ' <button class="mdbtn" data-mwid="' + esc(x.id) + '" data-act="' + act + '">' + label + '</button>'; };
   let h = '<div class="card" style="border-left:5px solid #b3261e;background:#fff7f6">'
-    + '<div style="font-weight:800;font-size:15px">📩 確認待ちメール <span style="font-weight:400;color:var(--sub);font-size:11px">本人のみ・返信すると自動で消えます</span> <span class="mderr" id="mwErr"></span></div>';
+    + '<div style="font-weight:800;font-size:15px">📩 確認待ち（メール・Slack） <span style="font-weight:400;color:var(--sub);font-size:11px">本人のみ・返信すると自動で消えます</span> <span class="mderr" id="mwErr"></span></div>';
   if (unseen.length) {
     h += '<div style="font-size:12px;color:#b3261e;font-weight:700;margin-top:4px">未確認 ' + unseen.length + '件</div>';
     unseen.forEach(function(x) {
@@ -1969,7 +1969,7 @@ function mailWatchHtml(rows) {
         + '<div style="margin-top:2px">' + btn(x, 'seen', '見た') + btn(x, 'todo', 'やることにする') + btn(x, 'dismiss', '対応不要') + '</div></div>';
     });
   } else {
-    h += '<div style="color:var(--sub);margin-top:4px">未確認のメールはありません ✅</div>';
+    h += '<div style="color:var(--sub);margin-top:4px">未確認の連絡はありません ✅</div>';
   }
   if (seen.length) {
     h += '<div style="font-size:12px;color:var(--sub);font-weight:700;margin-top:6px">見た・まだ返事なし ' + seen.length + '件</div>';
@@ -1991,7 +1991,7 @@ async function fetchDueTasks() {
 }
 function dueTasksHtml(rows) {
   if (!rows || !rows.length) return '';
-  const src = { mail_promise: '（メールで約束）', mail_watch: '（メール）' };
+  const src = { mail_promise: '（メールで約束）', slack_promise: '（Slackで約束）', mail_watch: '（確認待ちから）' };
   let h = '<div class="card" style="border-left:5px solid #c25e00;background:#fff8ef">'
     + '<div style="font-weight:800;font-size:15px">⏰ 期限が近いやること <span style="font-weight:400;color:var(--sub);font-size:11px">本人のみ・3日以内と期限切れ</span> <span class="mderr" id="dtErr"></span></div>';
   rows.forEach(function(x) {
