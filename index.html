@@ -4168,6 +4168,14 @@ async function renderTrial() {
   }
   function isPortal(r) { return (r.menu || '').indexOf('かんざし') >= 0; }
   function srcOf(r) { return leadSourceOf(r, custBy, manualSrc, isPortal(r), srcByName, personKey); }
+  // ホットペッパー（かんざし連携）から入った予約。タグ付きに加えて、かんざしで紐付け済みの店で
+  // カウンセリング回答・測定シートに「ホットペッパー」とある予約も数える。手で紐付けたメニューには
+  // タグが付かないため、タグだけで数えると「47日間0件」の誤報になった（2026-12-15）。
+  // 天王寺店はワンモア経由でかんざしを通らないので入れない
+  function isHpbRow(r) {
+    if (isPortal(r)) return true;
+    return !!KANZASHI_LINKED[r.store_tag] && srcOf(r).src === 'ホットペッパー';
+  }
   // 「いつ予約が入ったか」と、キャンセルなら「いつ取り消されたか」を並べる。
   // 8月より前の体験と、ワンモア（天王寺）の予約はSTORES APIの外なので日時が無い
   function stampCell(r) {
@@ -4266,7 +4274,7 @@ async function renderTrial() {
     const lm = c.filter(function(r) { return dOf(r).slice(0, 7) === lastYm; }).length;
     const wk = c.filter(function(r) { const d = dOf(r); return d >= wkStart && d < wkEnd; }).length;
     const fu = subset.filter(function(r) { return r.booking_start >= nowIso && !isCx(r); }).length;  // 下の一覧と件数を揃える
-    const po = subset.filter(function(r) { return isPortal(r) && dOf(r).slice(0, 7) === ym; }).length;
+    const po = subset.filter(function(r) { return isHpbRow(r) && dOf(r).slice(0, 7) === ym; }).length;
     const nextYm2 = addDays(ym + '-28', 7).slice(0, 7);
     const nm2 = c.filter(function(r) { return dOf(r).slice(0, 7) === nextYm2; }).length;
     return '<div class="chips">'
@@ -4276,7 +4284,7 @@ async function renderTrial() {
       + chipT('when', 'last', '先月 ' + lm + '件', '', '')
       + chipT('when', 'week', '今週 ' + wk + '件', '', '')
       + (po ? chipT('when', 'kanzashi', 'うち🔖ホットペッパー 今月' + po + '件', '',
-                    '今月の体験' + tm + '件のうち、ホットペッパー（かんざし連携）から入ったご予約') : '')
+                    '今月の体験' + tm + '件のうち、ホットペッパー（かんざし連携）から入ったご予約（タグ付き＋カウンセリング回答で「ホットペッパー」）') : '')
       + '</div>' + outcomeChips(subset) + staffChips(subset) + srcChips(subset);
   }
   // 月ごとの内訳。同じ方・同じ日・同じ店舗の重複取り込み（STORESとワンモア、
@@ -4336,12 +4344,12 @@ async function renderTrial() {
                          'キャンセル後に別の日で来店された方') : '')
       + '</div>';
   }
-  // ホットペッパー（かんざし連携）の実績。予約メニューに「(かんざしから自動生成)」と
-  // 残るので確実に数えられる。どの店舗で連携が生きているかを実際の予約から示す
+  // ホットペッパー（かんざし連携）の実績。タグ付き（確定）＋紐付け済みの店で
+  // カウンセリング回答が「ホットペッパー」の予約を数える（isHpbRow）
   function kanzashiHtml(all) {
-    const rows = all.filter(isPortal);
+    const rows = all.filter(isHpbRow);
     const byStore = {}, byMonth = {};
-    let cx = 0, visited = 0, won = 0, lastD = '';
+    let cx = 0, visited = 0, won = 0, lastD = '', tagged = 0;
     const seen = {};
     rows.forEach(function(r) {
       const k = personKey(r) + '|' + dOf(r);
@@ -4352,6 +4360,7 @@ async function renderTrial() {
       const m = dOf(r).slice(0, 7);
       byMonth[m] = (byMonth[m] || 0) + 1;
       if (dOf(r) > lastD) lastD = dOf(r);
+      if (isPortal(r)) tagged++;
       if (isCx(r)) { cx++; return; }
       if (dOf(r) < jstToday()) {
         visited++;
@@ -4375,6 +4384,9 @@ async function renderTrial() {
       + '<a style="pointer-events:none">来店 ' + visited + '件</a>'
       + '<a style="pointer-events:none;background:#0c7a3e;color:#fff">✅ 成約 ' + won + '件（' + cvr + '%）</a>'
       + (cx ? '<a style="pointer-events:none;background:#8a2b22;color:#fff">❌ キャンセル ' + cx + '件</a>' : '')
+      + '<a style="pointer-events:none;opacity:.7" title="タグ付き＝予約メニューに「(かんざしから自動生成)」が残っている予約。'
+      + '申告＝カウンセリング回答・継続率測定シートに「ホットペッパー」とある予約">うちタグ付き ' + tagged
+      + '件・申告 ' + (total - tagged) + '件</a>'
       + '</div>';
     o += '<div class="chips" style="margin-top:2px">';
     // 「掲載あり・連携なし」と「掲載なし」を分けて出す。前者は手当てが必要で、
@@ -4392,10 +4404,9 @@ async function renderTrial() {
                       : linked ? ';border-left:4px solid #b0743a'
                       : listed ? ';border-left:4px solid #a50000' : ';opacity:.45';
       o += '<a style="pointer-events:none' + style + '" title="'
-        + esc(n ? 'かんざし連携から入った予約 ' + n + '件'
+        + esc(n ? 'ホットペッパー（かんざし連携）から入った予約 ' + n + '件（タグ付き＋カウンセリング回答）'
                 : linked ? 'かんざしのPOSメニュー連携は' + linked + '件登録済み（2026-12-09確認）。'
-                         + 'ただし手で紐付けたメニューには「(かんざしから自動生成)」のタグが付かないため、'
-                         + 'ここでは件数を数えられません'
+                         + 'まだタグ付きの予約も、カウンセリング回答で「ホットペッパー」とある予約もありません'
                 : listed ? 'ホットペッパーに掲載しているのに、かんざし連携から入った予約が1件もありません。'
                          + '連携を入れれば、この店舗のホットペッパー経由も自動で確定します'
                          : 'ホットペッパーに掲載していない店舗です') + '">'
@@ -4408,20 +4419,20 @@ async function renderTrial() {
       o += '<a style="pointer-events:none">' + parseInt(m.slice(5, 7), 10) + '月 ' + byMonth[m] + '件</a>';
     });
     o += '</div>';
-    // 掲載が続いているのに連携だけ止まると、ホットペッパー経由がほかの
-    // キャンペーンメニューに紛れて数えられなくなる（2026-11-30: 10/29以降0件）
+    // タグ付きとカウンセリング回答の両方で30日以上ゼロなら、連携が止まっている疑い。
+    // タグだけで判定すると、手で紐付けたメニュー（タグなし）しか無い時に誤報になる（2026-12-15）
     const gapD = lastD ? Math.floor((new Date(jstToday()) - new Date(lastD)) / 86400000) : 0;
     if (lastD && gapD > 30) {
-      o += '<div class="mhead warn">⚠️ かんざし経由の予約が' + gapD + '日間ありません（最後: '
-        + esc(lastD) + '）。ホットペッパーの掲載が続いているなら、連携かメニュー設定が'
-        + '止まっている可能性があります — その間のホットペッパー経由は、ほかの'
-        + 'キャンペーンメニューに混ざって見えなくなります</div>';
+      o += '<div class="mhead warn">⚠️ ホットペッパー経由の予約が' + gapD + '日間ありません（最後: '
+        + esc(lastD) + '）。タグ付きにもカウンセリング回答にも出ていません。掲載が続いているなら、'
+        + 'かんざし管理画面の「媒体の稼働状況」と「POSメニュー連携 → 未登録」を確認してください</div>';
     }
     o += '<div style="color:var(--sub);font-size:11px;margin-top:6px">'
-      + '予約メニューに「(かんざしから自動生成)」と記録が残るため、経路は推定ではなく確定です。'
-      + 'ただしタグが付くのは、かんざしが STORES 側のメニューを<b>自動で作った</b>ときだけです。'
-      + '<b>連携済み（タグなし）</b>の店舗は、かんざしのPOSメニュー連携は入っているものの'
-      + '手で紐付けたメニューなのでここでは数えられません（経路はカウンセリング回答が頼りです）。'
+      + '数えているのは①予約メニューに「(かんざしから自動生成)」が残る予約（確定）と、'
+      + '②かんざしで紐付け済みの店で、カウンセリング回答・測定シートに「ホットペッパー」とある予約です。'
+      + 'タグが付くのは、かんざしが STORES 側のメニューを<b>自動で作った</b>ときだけで、'
+      + '手で紐付けたメニューには付きません。そのため来店前（回答前）の予約はまだ数に入りません。'
+      + '<b>連携済み（タグなし）</b>は、紐付けはあるが該当する予約がまだ無い店舗です。'
       + '<b>⚠️ 掲載あり・連携なし</b>はホットペッパーに出しているのに紐付けが無い状態で、'
       + 'かんざし管理画面 → POSメニュー連携 → 未登録 から紐付けが必要です</div>';
     return o + '</div>';
@@ -4696,7 +4707,7 @@ async function renderTrial() {
     if (selWhen === 'next') return d.slice(0, 7) === addDays(ym + '-28', 7).slice(0, 7);
     if (selWhen === 'last') return d.slice(0, 7) === lastYm;
     if (selWhen === 'week') return d >= wkStart && d < wkEnd;
-    if (selWhen === 'kanzashi') return isPortal(r) && d.slice(0, 7) === ym;
+    if (selWhen === 'kanzashi') return isHpbRow(r) && d.slice(0, 7) === ym;
     return true;
   }
   function inRes(r) {
