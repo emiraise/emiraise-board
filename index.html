@@ -2592,6 +2592,14 @@ async function renderTimeline(params) {
     const rows = storeSel ? data.filter(function(r) { return r.store_tag === storeSel; }) : data;
 
     let html = tlTabsHtml('day', date, staff);
+    // 2026-12-10 大地さん「一番下の『今日の空きにやること』を上に」（本人のみ・他スタッフは0件で何も出ない）
+    // 2026-12-14: 「今やること」を期限・確認待ちより上へ
+    // 2026-12-16 大地さん「2か月カレンダー・日付・店舗の切り替えより上に、今日やること・期限が近いことを全部」
+    if (myDay.length > 0) {
+      html += date === today ? '<div id="mdNow">' + myDayTopHtml(myDay) + '</div>' : myDayListHtml(myDay);
+    }
+    html += dueTasksHtml(dueRowsTl);
+    html += mailWatchHtml(mailRowsTl);
     html += stbStaleHtml(stbAt);
     html += monCal2Html(date, today, storeSel);
     html += '<div class="selbar">'
@@ -2639,13 +2647,6 @@ async function renderTimeline(params) {
       return am - bm || staffRank(a) - staffRank(b) || a.localeCompare(b, 'ja');
     });
     if (mineOnly) staffs = staffs.filter(function(st) { return nw(st) === nw(mineName); });
-    // 2026-12-10 大地さん「一番下の『今日の空きにやること』を上に」: 今日はタイムラインより上に置く（本人のみ・他スタッフは0件で何も出ない）
-    // 2026-12-14: 「今やること」を期限・確認待ちより上へ戻す（下に押し出されて見えなくなっていた）
-    if (myDay.length > 0) {
-      html += date === today ? '<div id="mdNow">' + myDayTopHtml(myDay) + '</div>' : myDayListHtml(myDay);
-    }
-    html += dueTasksHtml(dueRowsTl);
-    html += mailWatchHtml(mailRowsTl);
     html += blockFormHtml(staffs, staffs[0] || '', date);
     if (!staffs.length) {
       html += '<div class="empty">この日の予約はありません</div>';
