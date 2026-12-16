@@ -2591,7 +2591,7 @@ async function renderTimeline(params) {
     });
     const rows = storeSel ? data.filter(function(r) { return r.store_tag === storeSel; }) : data;
 
-    let html = tlTabsHtml('day', date, staff);
+    let html = '';
     // 2026-12-10 大地さん「一番下の『今日の空きにやること』を上に」（本人のみ・他スタッフは0件で何も出ない）
     // 2026-12-14: 「今やること」を期限・確認待ちより上へ
     // 2026-12-16 大地さん「2か月カレンダー・日付・店舗の切り替えより上に、今日やること・期限が近いことを全部」
@@ -2600,6 +2600,8 @@ async function renderTimeline(params) {
     }
     html += dueTasksHtml(dueRowsTl);
     html += mailWatchHtml(mailRowsTl);
+    // ここから下はスタッフ全員が見る部分（2026-12-16 大地さん「みんなが見れるとこは下に固めて」。日/週/月の切替もここ）
+    html += tlTabsHtml('day', date, staff);
     html += stbStaleHtml(stbAt);
     html += monCal2Html(date, today, storeSel);
     html += '<div class="selbar">'
