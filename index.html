@@ -151,6 +151,20 @@
   .shtag.off { color:#b3261e; }
   .shtag.oth { color:#5a67a5; }
   .shtag.away { color:#5a6570; }
+  /* タイムライン上の2か月カレンダー（ワンモア風・日付を押すとその日へ・2026-12-16） */
+  .mcal2 { display:flex; gap:14px; flex-wrap:wrap; margin:6px 0 10px; }
+  .mcal2 .mc { background:#fff; border:1px solid var(--line, #e3e0d8); border-radius:10px; padding:6px 8px; min-width:236px; }
+  .mcal2 .mct { font-weight:700; font-size:13px; margin:0 0 4px 2px; }
+  .mcal2 .mcg { display:grid; grid-template-columns:repeat(7, 1fr); gap:2px; }
+  .mcal2 .mcg span { text-align:center; font-size:10px; color:var(--sub); }
+  .mcal2 .mcg a { display:block; text-align:center; font-size:12px; padding:3px 0 2px; border-radius:6px; color:inherit; text-decoration:none; line-height:1.15; }
+  .mcal2 .mcg a:hover { background:#eef5f1; }
+  .mcal2 .mcg a.sun { color:#b3412f; } .mcal2 .mcg a.sat { color:#2f5fb3; }
+  .mcal2 .mcg a.past { opacity:.4; }
+  .mcal2 .mcg a.today { outline:2px solid var(--accent); }
+  .mcal2 .mcg a.sel { background:var(--accent); color:#fff; }
+  .mcal2 .mcg a i { display:block; font-style:normal; font-size:9px; color:var(--sub); min-height:10px; }
+  .mcal2 .mcg a.sel i { color:#fff; }
   .shoff { position:absolute; top:0; bottom:0; z-index:0; background:repeating-linear-gradient(45deg, #efece6 0 8px, #e7e3da 8px 16px); color:#8a8375; font-size:11px; padding:4px 6px; overflow:hidden; white-space:nowrap; }
   .shoff.oth { background:repeating-linear-gradient(45deg, #e8ebf5 0 8px, #dfe3f2 8px 16px); color:#5a67a5; }
   .shoff.offday { display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:800; letter-spacing:.2em; color:#b3261e;
@@ -1615,6 +1629,73 @@ function shiftShadeHtml(sh, codes) {
   if (cur < TL_END) h += _shoffDiv(cur, TL_END);
   return h;
 }
+// STORESの予約カレンダーで斜線になっている時間（営業時間外＋スタッフの受付外＝シフトが無い時間）。
+// 管理画面の内部APIから3時間おきに取り込む（stores_block_sync._fetch_closed・2026-12-16〜）。
+// 1行=店舗×スタッフ×日付、spans=["00:00-10:00","20:30-24:00"]。行があればシフト表より優先する
+// （2026-12-16 大地さん「STORESの斜線はシフトを開けていない所。リアルに再現して」）
+async function fetchStoresClosed(fromDate, toDateExcl) {
+  return cached('scl|' + fromDate + '|' + toDateExcl, async function() {
+    try {
+      const { data, error } = await sb.from('crm_stores_closed').select('store,staff_name,date,spans')
+        .gte('date', fromDate).lt('date', toDateExcl).limit(5000);
+      if (error) return [];
+      return data || [];
+    } catch (e) { return []; }
+  });
+}
+function _spanList(row) {
+  return (row.spans || []).map(function(t) {
+    const p = String(t).split('-');
+    return [hm2m(p[0]), p[1] === '24:00' ? 1440 : hm2m(p[1])];
+  });
+}
+// そのスタッフ・その日の斜線。店舗が分かればその店の行、分からなければ
+// 「どの店でも受付外」の時間だけ（＝どこかの店で受付していれば斜線にしない）
+function closedFor(list, staffName, dateStr, store) {
+  const rows = (list || []).filter(function(x) { return x.date === dateStr && nw(x.staff_name) === nw(staffName); });
+  if (!rows.length) return null;
+  const own = store ? rows.filter(function(x) { return x.store === store; }) : [];
+  const use = own.length ? own : rows;
+  // 分単位で「全行が受付外」の区間を求める（行は数個・1日1440分なので素直に数える）
+  const mark = new Array(1440).fill(0);
+  use.forEach(function(r) {
+    _spanList(r).forEach(function(sg) { for (let m = Math.max(0, sg[0]); m < Math.min(1440, sg[1]); m++) mark[m]++; });
+  });
+  const out = [];
+  let st = -1;
+  for (let m = 0; m <= 1440; m++) {
+    const on = m < 1440 && mark[m] === use.length;
+    if (on && st < 0) st = m;
+    if (!on && st >= 0) { out.push([st, m]); st = -1; }
+  }
+  return out;
+}
+function closedShadeHtml(spans) {
+  let h = '';
+  spans.forEach(function(sg) {
+    const a = Math.max(sg[0], TL_START), b = Math.min(sg[1], TL_END);
+    if (b > a) h += _shoffDiv(a, b);
+  });
+  return h;
+}
+// 斜線の描き分け: STORESの斜線があればそれ（休みの日はシフト表の「🌙休み」表示を残す）、無ければシフト表
+function laneShadeHtml(sh, codes, cl) {
+  if (!cl) return shiftShadeHtml(sh, codes);
+  const full = cl.some(function(sg) { return sg[0] <= TL_START && sg[1] >= TL_END; });
+  if (full && sh && (sh.kind === 'off' || sh.kind === 'other')) return shiftShadeHtml(sh, codes);
+  return closedShadeHtml(cl);
+}
+// 未公開の空き計算用: STORESの斜線があれば、シフト表の代わりにそれを差し引く
+function laneFreeHtml(av, sh, codes, rows, blocks, stBlocks, st, dateStr, cl) {
+  if (!cl) return unpubFreeHtml(av, sh, codes, rows, blocks, stBlocks, st, dateStr);
+  const cuts = tlCuts(blocks, stBlocks, st, dateStr).concat(
+    availFor(av, st, dateStr).map(function(x) { return { start_time: x.start_time, end_time: x.end_time }; }),
+    cl.map(function(sg) {
+      return { start_time: _m2hm(Math.min(sg[0], 1439)), end_time: sg[1] >= 1440 ? '24:00' : _m2hm(sg[1]) };
+    }));
+  return omhAvailHtml({ kind: 'work' }, codes, byStaff(rows, st), cuts, dateStr, true);
+}
+function _m2hm(n) { return String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'); }
 // STORES管理画面から回収した実ブロック（理由メモ付き・2026-08-07〜）
 async function fetchStoresBlocks(fromDate, toDateExcl) {
   return cached('stb|' + fromDate + '|' + toDateExcl, async function() {
@@ -2420,6 +2501,55 @@ function fmtAgo(iso) {
   if (diff === 1) return '昨日（' + md + '）';
   return diff + '日前（' + md + '）';
 }
+// タイムラインの上に出す「今月＋来月」のカレンダー。日付を押すとその日の予約表へ。
+// 各日の下に予約件数（キャンセル除く）を後から入れる（fillMonCal2Counts）
+function monCal2Html(date, today, store) {
+  const months = [today.slice(0, 7), addDays(today.slice(0, 7) + '-28', 7).slice(0, 7)];
+  let h = '<div class="mcal2" id="mcal2">';
+  months.forEach(function(ym) {
+    const y = parseInt(ym.slice(0, 4), 10), m = parseInt(ym.slice(5, 7), 10);
+    const dim = new Date(y, m, 0).getDate();
+    const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7;   // 月曜始まり
+    h += '<div class="mc"><div class="mct">' + y + '年' + m + '月</div><div class="mcg">';
+    ['月', '火', '水', '木', '金', '土', '日'].forEach(function(w) { h += '<span>' + w + '</span>'; });
+    for (let i = 0; i < lead; i++) h += '<span></span>';
+    for (let d = 1; d <= dim; d++) {
+      const ds = ym + '-' + String(d).padStart(2, '0');
+      const wd = (lead + d - 1) % 7;
+      const cls = [wd === 6 ? 'sun' : wd === 5 ? 'sat' : '', ds < today ? 'past' : '',
+                   ds === today ? 'today' : '', ds === date ? 'sel' : ''].join(' ').trim();
+      h += '<a class="' + cls + '" data-d="' + ds + '" href="' + tlHash('day', { date: ds, store: store }) + '">'
+        + d + '<i></i></a>';
+    }
+    h += '</div></div>';
+  });
+  return h + '</div>';
+}
+async function fillMonCal2Counts(today, store, seq) {
+  try {
+    const from = today.slice(0, 7) + '-01';
+    const to = addDays(addDays(today.slice(0, 7) + '-28', 7).slice(0, 7) + '-28', 7).slice(0, 7) + '-01';
+    const data = await cached('mc2|' + from + '|' + store, async function() {
+      let q = sb.from('crm_reservations').select('booking_start,status,store_tag')
+        .gte('booking_start', from + 'T00:00:00+09:00').lt('booking_start', to + 'T00:00:00+09:00').limit(6000);
+      if (store) q = q.eq('store_tag', store);
+      const { data } = await q;
+      return data || [];
+    });
+    if (stale(seq)) return;
+    const n = {};
+    data.forEach(function(r) {
+      if (/cancel/i.test(r.status || '')) return;
+      const d = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ }).format(new Date(r.booking_start));
+      n[d] = (n[d] || 0) + 1;
+    });
+    document.querySelectorAll('#mcal2 a[data-d]').forEach(function(a) {
+      const c = n[a.getAttribute('data-d')];
+      const i = a.querySelector('i');
+      if (i) i.textContent = c ? c + '件' : '';
+    });
+  } catch (e) { /* 件数は飾り。取れなくてもカレンダーは使える */ }
+}
 function tlTabsHtml(mode, date, staff) {
   const ym = date.slice(0, 7);
   return '<div class="tabs">'
@@ -2445,6 +2575,7 @@ async function renderTimeline(params) {
       fetchAvail(date, d1), fetchStoresBlocks(date, d1),
       fetchMyDay(date),   // 本人だけの「空きと提案」（他スタッフは RLS で 0 件）
     ]);
+    const dayClosed = await fetchStoresClosed(date, d1);
     const mailRowsTl = date === today ? await fetchMailWatch() : [];
     const dueRowsTl = date === today ? await fetchDueTasks() : [];
     const stbAt = await fetchStbSyncAt();
@@ -2462,6 +2593,7 @@ async function renderTimeline(params) {
 
     let html = tlTabsHtml('day', date, staff);
     html += stbStaleHtml(stbAt);
+    html += monCal2Html(date, today, storeSel);
     html += '<div class="selbar">'
       + '<button id="tlPrev">←</button>'
       + '<input type="text" id="tlDate" value="' + date + '">'
@@ -2524,9 +2656,10 @@ async function renderTimeline(params) {
         const me = nw(st) === nw(mineName) ? ' me' : '';
         const sh = shiftFor(dayShifts, st, date);
         const sbD = splitSb(dayStBlocks, st, date, laneStore(sh, storeSel));
+        const clD = closedFor(dayClosed, st, date, laneStore(sh, storeSel));
         html += '<div class="tlrow"><div class="tlname' + me + '">' + (me ? '👤 ' : '') + esc(st) + shiftTagHtml(sh, codes) + awayBlockChips(sbD.away) + calAllDayChips(calFor(dayCal, st, date)) + '</div><div class="tltrack" data-staff="' + esc(st) + '" data-date="' + date + '">'
-          + shiftShadeHtml(sh, codes)
-          + unpubFreeHtml(dayAvail, sh, codes, rows, dayBlocks, sbD.here, st, date)
+          + laneShadeHtml(sh, codes, clD)
+          + laneFreeHtml(dayAvail, sh, codes, rows, dayBlocks, sbD.here, st, date, clD)
           + availBlocksHtml(availFor(dayAvail, st, date, storeSel))
           + storesBlocksHtml(sbD.here)
           + tbBlocksHtml(blocksFor(dayBlocks, st, date))
@@ -2534,10 +2667,11 @@ async function renderTimeline(params) {
           + tlBlocksHtml(byStaff(rows, st), dayChecks, dayMeta) + '</div></div>';
       });
       html += '</div></div>';
-      html += '<div style="color:var(--sub);font-size:11px;margin:6px 2px"><span style="color:#1f6f54;font-weight:700">緑点線「空」＝今お客様が予約できる枠（STORES公開情報・10分ごと更新）</span>｜斜線＝シフト外・休み・会議（シフト表/カレンダーから自動）｜グレー＝固定ブロック（休憩・休み）｜<span style="color:#805e12;font-weight:700">琥珀↔＝動かせるブロック</span>。<span style="color:#5a6570;font-weight:700">🚫濃いグレー＝STORESのブロック（先頭が店舗名）。他店のブロックは名前の横に🚫チップで出します</span>｜<span style="color:#6f9a86;font-weight:700">薄い点線「空」＝予約もブロックも無い時間（STORESには未公開＝お客様はまだ予約できません）</span></div>';
+      html += '<div style="color:var(--sub);font-size:11px;margin:6px 2px"><span style="color:#1f6f54;font-weight:700">緑点線「空」＝今お客様が予約できる枠（STORES公開情報・10分ごと更新）</span>｜斜線＝シフト外・休み（STORESの予約カレンダーと同じ。取り込み前の日はシフト表から）｜グレー＝固定ブロック（休憩・休み）｜<span style="color:#805e12;font-weight:700">琥珀↔＝動かせるブロック</span>。<span style="color:#5a6570;font-weight:700">🚫濃いグレー＝STORESのブロック（先頭が店舗名）。他店のブロックは名前の横に🚫チップで出します</span>｜<span style="color:#6f9a86;font-weight:700">薄い点線「空」＝予約もブロックも無い時間（STORESには未公開＝お客様はまだ予約できません）</span></div>';
     }
     if (stale(_seq)) return;
     app.innerHTML = html;
+    fillMonCal2Counts(today, storeSel, _seq);
     const rerenderDay = function() { renderTimeline(params); };
     wireBlockDelete(rerenderDay);
     wireMyDay(rerenderDay, _seq);
@@ -2580,6 +2714,7 @@ async function renderTimeline(params) {
       fetchShifts(start, endExcl), shiftCodes(), fetchCalEvents(start, endExcl), fetchAvail(start, endExcl),
       fetchStoresBlocks(start, endExcl),
     ]);
+    const wkClosed = await fetchStoresClosed(start, endExcl);
     const stbAt = await fetchStbSyncAt();
     if (resQ.error) { app.innerHTML = '<div class="empty">読み込みエラー: ' + esc(resQ.error.message) + '</div>'; return; }
     const data = resQ.data || [];
@@ -2650,9 +2785,10 @@ async function renderTimeline(params) {
         ds.forEach(function(st) {
           const sh = shiftFor(shifts, st, d);
           const sbW = splitSb(stBlocksAll, st, d, laneStore(sh, wStore));
+          const clW = closedFor(wkClosed, st, d, laneStore(sh, wStore));
           html += '<div class="tlrow"><div class="tlname">' + esc(st) + shiftTagHtml(sh, codes) + awayBlockChips(sbW.away) + calAllDayChips(calFor(calEvts, st, d)) + '</div><div class="tltrack" data-staff="' + esc(st) + '" data-date="' + d + '">'
-            + shiftShadeHtml(sh, codes)
-            + unpubFreeHtml(avail, sh, codes, dayRows, blocks, sbW.here, st, d)
+            + laneShadeHtml(sh, codes, clW)
+            + laneFreeHtml(avail, sh, codes, dayRows, blocks, sbW.here, st, d, clW)
             + availBlocksHtml(availFor(avail, st, d))
             + storesBlocksHtml(sbW.here)
             + tbBlocksHtml(blocksFor(blocks, st, d))
@@ -2663,11 +2799,12 @@ async function renderTimeline(params) {
       } else {
         const sh = shiftFor(shifts, staff, d);
         const sbS = splitSb(stBlocksAll, staff, d, laneStore(sh, wStore));
+        const clS = closedFor(wkClosed, staff, d, laneStore(sh, wStore));
         html += '<div class="tlrow"' + (i % 7 === 0 && i > 0 ? ' style="border-top:2px solid #cdd6d2"' : '') + '>'
           + '<div class="tlname' + dayNameCls(d, today) + '">' + fmtMD(d) + shiftTagHtml(sh, codes) + awayBlockChips(sbS.away) + calAllDayChips(calFor(calEvts, staff, d)) + '</div>'
           + '<div class="tltrack" data-staff="' + esc(staff) + '" data-date="' + d + '">'
-          + shiftShadeHtml(sh, codes)
-          + unpubFreeHtml(avail, sh, codes, dayRows, blocks, sbS.here, staff, d)
+          + laneShadeHtml(sh, codes, clS)
+          + laneFreeHtml(avail, sh, codes, dayRows, blocks, sbS.here, staff, d, clS)
           + availBlocksHtml(availFor(avail, staff, d))
           + storesBlocksHtml(sbS.here)
           + tbBlocksHtml(blocksFor(blocks, staff, d))
