@@ -389,6 +389,7 @@
   <a href="#/trial">体験</a>
   <a href="#/mid">ヒアリング</a>
   <a href="#/subs">月謝</a>
+  <a href="#/hantoshi">半年プラン</a>
   <a href="#/report">日報</a>
   <a href="#/data">データ</a>
   <a href="#/open">空き枠</a>
@@ -934,7 +935,7 @@ async function renderCustomer(mid, cid) {
     });
     tickets.forEach(function(t) {
       const low = (t.remaining_tickets != null && t.remaining_tickets <= 2);
-      html += '<span class="pill' + (low ? ' warn' : '') + '">' + esc(t.product_name || '回数券')
+      html += '<span class="pill' + (low ? ' warn' : '') + '">' + (isHantoshiName(t.product_name) ? '🗓 ' : '') + esc(t.product_name || '回数券')
         + '｜残' + (t.remaining_tickets != null ? t.remaining_tickets : '?') + '回'
         + (t.expires_at ? '（' + fmtDate(t.expires_at) + 'まで）' : '') + '</span>';
     });
@@ -4022,6 +4023,134 @@ function midGroups(rows, custs, midMap, storeSel) {
   over.sort(function(x, y) { return y.n - x.n; });
   doneList.sort(function(x, y) { return (y.rec.done_at || '').localeCompare(x.rec.done_at || ''); });
   return { all: all, v6: v6, v7: v7, v8: v8, over: over, doneList: doneList, nth: nth };
+}
+
+// ── 半年プラン（2027-01-12 販売開始・2026-12-17 大地さん「タブで。この人は回数券だとわかるように」・良気さんの指示書）──
+// 計算は Supabase のビュー v_hantoshi_tickets に1か所だけ（判定・重複のまとめ・期限までの日数・ペース・最後の担当）。
+// 聞き取りの記録は crm_hantoshi_followups（ログインしたスタッフだけ読み書き）。天王寺店はワンモアなので対象外。
+function isHantoshiName(n) {
+  const s = String(n || '').normalize('NFKC').replace(/[\s　]/g, '');
+  return s.indexOf('半年') >= 0;
+}
+const HANTOSHI_RESULTS = { rebuy: 'もう一度半年プラン', monthly: '月払いへ', end: 'いったん終了', pending: '未定', canceled: '途中解約' };
+async function renderHantoshi(params) {
+  const _seq = newRender();
+  app.innerHTML = '<div class="empty">読み込み中…</div>';
+  const storeSel = (params && params.get('store')) || '';
+  const { data, error } = await sb.from('v_hantoshi_tickets').select('*').order('days_left').limit(3000);
+  if (stale(_seq)) return;
+  if (error) { app.innerHTML = '<div class="empty">読み込みエラー: ' + esc(error.message) + '</div>'; return; }
+  const all = (data || []).filter(function(x) { return !storeSel || x.store === storeSel; });
+  const act = all.filter(function(x) { return x.active; });
+  const ended = all.filter(function(x) { return !x.active; });
+  const d30 = act.filter(function(x) { return x.days_left <= 30; });
+  const pace = act.filter(function(x) { return x.pace_alert; });
+  const noAsk = d30.filter(function(x) { return !x.followup_result || x.followup_result === 'pending'; });
+
+  let html = '<h2>🗓 半年プラン <small style="font-weight:400;color:var(--sub);font-size:13px">有効期限180日・期限30日前に「次どうするか」を聞き取り</small></h2>';
+  const STORES4 = ['金沢本店', '金沢駅西店', '富山東店', '福井高柳店'];
+  html += '<div class="chips"><a class="' + (storeSel ? '' : 'on') + '" href="#/hantoshi">全店</a>';
+  STORES4.forEach(function(st) {
+    html += '<a class="' + (storeSel === st ? 'on' : '') + '" href="#/hantoshi?store=' + encodeURIComponent(st) + '">' + esc(st) + '</a>';
+  });
+  html += '</div>';
+  html += '<div class="chips">'
+    + '<a style="pointer-events:none;background:var(--accent);color:#fff">有効なプラン ' + act.length + '件</a>'
+    + '<a style="pointer-events:none' + (d30.length ? ';background:#fff3e0;color:#b45309' : '') + '">期限30日以内 ' + d30.length + '件</a>'
+    + '<a style="pointer-events:none' + (pace.length ? ';background:#fdecea;color:#b3261e' : '') + '">ペース注意 ' + pace.length + '件</a>'
+    + '<a style="pointer-events:none">聞き取りがまだ ' + noAsk.length + '件（30日以内のうち）</a>'
+    + '</div>';
+
+  function fmtD(iso) { return iso ? fmtDate(iso) : '—'; }
+  function row(x, kind) {
+    const warn = x.active && x.days_left <= 30;
+    const res = x.followup_result || '';
+    let h = '<div class="hist" style="align-items:center;flex-wrap:wrap;gap:6px 10px' + (warn ? ';background:#fff8ef' : '') + '">'
+      + '<span class="badge" style="background:' + storeColor(x.store) + ';font-size:10px">' + esc(x.store || '') + '</span>'
+      + '<a style="min-width:110px;color:var(--accent);text-decoration:none;font-weight:700" href="#/c/' + encodeURIComponent(x.merchant_id) + '/' + x.customer_id + '">' + esc(x.name || '') + '</a>'
+      + '<span style="font-weight:700">' + esc(x.course || '') + '</span>'
+      + '<span style="font-size:11.5px;color:var(--sub)">購入 ' + fmtD(x.paid_at) + '・期限 ' + fmtD(x.expires_at) + '</span>'
+      + '<span style="font-size:12px">使った <b>' + x.used + '</b>／' + x.total + '回・残り <b>' + (x.remaining == null ? '?' : x.remaining) + '</b>回</span>'
+      + (x.active
+          ? '<span style="font-size:12px;font-weight:700;' + (warn ? 'color:#b45309' : '') + '">期限まで' + x.days_left + '日</span>'
+          : '<span style="font-size:12px;color:var(--sub)">' + (x.days_left < 0 ? '期限切れ' : '使い切り') + '</span>')
+      + (x.pace_alert ? '<span class="pill warn" style="font-size:10.5px">ペース注意</span>' : '')
+      + '<span style="color:var(--sub);font-size:11px">担当 ' + esc(x.last_staff || '—') + '</span>';
+    if (kind !== 'ended') {
+      h += '<span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap">'
+        + '<select class="htres" data-id="' + esc(x.ticket_id) + '" style="font-size:11.5px"><option value="">聞き取り…</option>'
+        + Object.keys(HANTOSHI_RESULTS).map(function(k) { return '<option value="' + k + '"' + (k === res ? ' selected' : '') + '>' + HANTOSHI_RESULTS[k] + '</option>'; }).join('')
+        + '</select>'
+        + '<input type="date" class="htuntil" data-id="' + esc(x.ticket_id) + '" value="' + esc(x.followup_until || '') + '" title="未定のとき、いつごろ返事か" style="font-size:11.5px;' + (res === 'pending' ? '' : 'display:none') + '">'
+        + '<input type="text" class="htnote" data-id="' + esc(x.ticket_id) + '" value="' + esc(x.followup_note || '') + '" placeholder="短い理由（体調のことは書かない）" style="font-size:11.5px;width:180px">'
+        + '<button class="btn htsave" data-id="' + esc(x.ticket_id) + '" data-mid="' + esc(x.merchant_id) + '" data-cid="' + x.customer_id + '" style="width:auto;padding:3px 10px;font-size:11.5px">記録</button>'
+        + (x.followup_by ? '<span style="color:var(--sub);font-size:10.5px">' + esc(x.followup_by) + (x.followup_at ? '・' + fmtDate(x.followup_at) : '') + '</span>' : '')
+        + '</span>';
+      if (warn) h += '<button class="btn htcopy" data-id="' + esc(x.ticket_id) + '" style="width:auto;padding:3px 10px;font-size:11.5px">お知らせ文をコピー</button>';
+      h += '<button class="btn htrefund" data-id="' + esc(x.ticket_id) + '" style="width:auto;padding:3px 10px;font-size:11.5px;background:#fff;color:var(--sub);border:1px solid #ddd">返金額を計算</button>'
+        + '<span class="htrefout" data-id="' + esc(x.ticket_id) + '" style="font-size:11.5px"></span>';
+    }
+    return h + '</div>';
+  }
+  html += '<div class="card"><h3>有効なプラン（期限が近い順）</h3>'
+    + (act.length ? act.map(function(x) { return row(x, 'act'); }).join('') : '<div class="empty" style="padding:8px 0">まだありません（STORESで半年プランの回数券を買った方がここに出ます。取り込みは6時間ごと）</div>')
+    + '</div>';
+  if (ended.length) {
+    html += '<details class="card"><summary style="cursor:pointer;font-weight:700">終わったプラン（使い切り・期限切れ）' + ended.length + '件</summary>'
+      + ended.map(function(x) { return row(x, 'ended'); }).join('') + '</details>';
+  }
+  html += '<div style="color:var(--sub);font-size:11px;margin:6px 2px">'
+    + '対象はSTORESの4店（天王寺店はワンモアのため対象外）。回数券の名前に「半年」と「月N回」が入っている物を半年プランとして扱います。'
+    + '期限まで30日以内はオレンジ。ペース注意＝残りの回数を期限までに使うには、ふだんのペースの1.5倍より速く通う必要がある方。'
+    + '返金額＝支払額 − 使った回数×月払いの1回あたり − 事務手数料5,500円（0円未満は0円）。画面に出すだけで保存も送信もしません。'
+    + 'お知らせ文はコピーするだけです。送るのはスタッフが公式LINEから手で。</div>';
+  if (stale(_seq)) return;
+  app.innerHTML = html;
+
+  const byId = {};
+  all.forEach(function(x) { byId[x.ticket_id] = x; });
+  const q = function(cls, id) { return app.querySelector('.' + cls + '[data-id="' + CSS.escape(id) + '"]'); };
+  app.querySelectorAll('.htres').forEach(function(sel) {
+    sel.addEventListener('change', function() {
+      const u = q('htuntil', sel.dataset.id);
+      if (u) u.style.display = sel.value === 'pending' ? '' : 'none';
+    });
+  });
+  const who = await myStaffName();
+  app.querySelectorAll('.htsave').forEach(function(btn) {
+    btn.addEventListener('click', async function() {
+      const id = btn.dataset.id;
+      const res = q('htres', id).value;
+      if (!res) { alert('聞き取りの結果を選んでください'); return; }
+      btn.disabled = true;
+      const until = q('htuntil', id).value;
+      const { error } = await sb.from('crm_hantoshi_followups').upsert({
+        ticket_canonical_id: id, merchant_id: btn.dataset.mid, customer_id: parseInt(btn.dataset.cid, 10),
+        result: res, pending_until: res === 'pending' && until ? until : null,
+        note: (q('htnote', id).value || '').slice(0, 200) || null,
+        checked_at: new Date().toISOString(), checked_by_name: who || '', updated_at: new Date().toISOString(),
+      });
+      if (error) { alert('保存できませんでした: ' + error.message); btn.disabled = false; return; }
+      renderHantoshi(params);
+    });
+  });
+  app.querySelectorAll('.htcopy').forEach(function(btn) {
+    btn.addEventListener('click', async function() {
+      const x = byId[btn.dataset.id]; if (!x) return;
+      const d = x.expires_on || '';
+      const md = d ? parseInt(d.slice(5, 7), 10) + '月' + parseInt(d.slice(8, 10), 10) + '日' : '';
+      const txt = (x.name || '') + '様　いつもありがとうございます。半年プランの残りは' + x.remaining + '回、有効期限は' + md + 'です。ご予約をお待ちしております。期限のあとのご利用について、次回のレッスンでご相談させてください。';
+      try { await navigator.clipboard.writeText(txt); btn.textContent = 'コピーしました'; } catch (e) { prompt('コピーしてください', txt); }
+    });
+  });
+  app.querySelectorAll('.htrefund').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      const x = byId[btn.dataset.id]; if (!x) return;
+      const v = Math.max(0, Number(x.paid_amount || 0) - Number(x.used || 0) * Number(x.per_unit || 0) - 5500);
+      const out = q('htrefout', btn.dataset.id);
+      if (out) out.textContent = '返金額 ' + v.toLocaleString() + '円（' + Number(x.paid_amount || 0).toLocaleString() + ' − ' + x.used + '回×' + Number(x.per_unit || 0).toLocaleString() + ' − 5,500）';
+    });
+  });
 }
 
 async function renderMidCounseling(params) {
@@ -8453,6 +8582,10 @@ async function render() {
   }
   if (hash.indexOf('#/mid') === 0) {
     renderMidCounseling(new URLSearchParams(hash.split('?')[1] || ''));
+    return;
+  }
+  if (hash.indexOf('#/hantoshi') === 0) {
+    renderHantoshi(new URLSearchParams(hash.split('?')[1] || ''));
     return;
   }
   if (hash.indexOf('#/trial') === 0) { renderTrial(); return; }
