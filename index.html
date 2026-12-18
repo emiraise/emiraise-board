@@ -4068,6 +4068,7 @@ async function renderHantoshi(params) {
     let h = '<div class="hist" style="align-items:center;flex-wrap:wrap;gap:6px 10px' + (warn ? ';background:#fff8ef' : '') + '">'
       + '<span class="badge" style="background:' + storeColor(x.store) + ';font-size:10px">' + esc(x.store || '') + '</span>'
       + '<a style="min-width:110px;color:var(--accent);text-decoration:none;font-weight:700" href="#/c/' + encodeURIComponent(x.merchant_id) + '/' + x.customer_id + '">' + esc(x.name || '') + '</a>'
+      + (x.is_test ? '<span class="pill warn" style="font-size:10.5px">🧪テスト</span>' : '')
       + '<span style="font-weight:700">' + esc(x.course || '') + '</span>'
       + '<span style="font-size:11.5px;color:var(--sub)">購入 ' + fmtD(x.paid_at) + '・期限 ' + fmtD(x.expires_at) + '</span>'
       + '<span style="font-size:12px">使った <b>' + x.used + '</b>／' + x.total + '回・残り <b>' + (x.remaining == null ? '?' : x.remaining) + '</b>回</span>'
